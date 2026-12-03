@@ -1,3 +1,5 @@
+from collections import defaultdict, deque
+
 class PassengerCollection:
 
     def __init__(self):
