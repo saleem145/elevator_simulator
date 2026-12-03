@@ -1,6 +1,7 @@
 from collections import deque
 
 from .passenger_collection import PassengerCollection
+from .direction_heuristics.heuristic import get_heuristic
 
 class Elevator:
 
@@ -11,7 +12,8 @@ class Elevator:
     def __init__(self, 
                  elevator_id, 
                  capacity, 
-                 num_floors, 
+                 num_floors,
+                 heuristic, 
                  initial_floor=0):
 
         if capacity <= 0:
@@ -37,6 +39,11 @@ class Elevator:
         # Travelling passengers indexed by destination floor
         self.travelling_up = PassengerCollection()
         self.travelling_down = PassengerCollection()
+
+        heuristic_class = get_heuristic(heuristic)
+        if heuristic_class is None:
+            raise ValueError("Must specify valid heuristic")
+        self.heuristic = heuristic_class(self)
 
     # --------------------------------------------------------
     # Passenger counts
@@ -151,38 +158,6 @@ class Elevator:
             raise ValueError("Invalid elevator direction")
         self.direction = direction
 
-    def compute_direction(self):
-
-        floor = self.current_floor
-
-        if not self.has_waiting_passengers():
-            return self.IDLE
-
-        # Prioritize passengers at the current floor.
-        if self.waiting_up.count(floor):
-            return self.UP
-
-        if self.waiting_down.count(floor):
-            return self.DOWN
-
-        # Continue in the current direction if requests exist ahead.
-        if self.direction == self.UP:
-            if (self.waiting_up.next_floor_up(floor) is not None or
-                self.waiting_down.next_floor_up(floor) is not None):
-                return self.UP
-
-        if self.direction == self.DOWN:
-            if (self.waiting_up.next_floor_down(floor) is not None or
-                self.waiting_down.next_floor_down(floor) is not None):
-                return self.DOWN
-
-        # Otherwise, head toward the nearest waiting passenger.
-        floors = self.waiting_up.floors() + self.waiting_down.floors()
-
-        nearest = min(floors, key=lambda f: abs(f - floor))
-
-        return self.UP if nearest > floor else self.DOWN
-
     def move_one_floor(self):
         """Move one floor in the current direction."""
 
@@ -210,7 +185,7 @@ class Elevator:
 
         # Compute direction
         if not self.has_onboard_passengers():
-            self.set_direction(self.compute_direction())
+            self.set_direction(self.heuristic.compute_direction())
 
         # Then, pick up passengers.
         boarded = deque()

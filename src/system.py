@@ -6,7 +6,7 @@ from .schedulers import get_scheduler
 
 class System:
 
-    def __init__(self, capacity, num_floors, num_elevators, scheduler):
+    def __init__(self, capacity, num_floors, num_elevators, heuristic, scheduler):
 
         if num_elevators <= 0:
             raise ValueError("Number of elevators must be positive")
@@ -22,7 +22,7 @@ class System:
         self.num_elevators = num_elevators
 
         self.elevators = [
-            Elevator(i, capacity, num_floors)
+            Elevator(i, capacity, num_floors, heuristic)
             for i in range(num_elevators)
         ]
 
