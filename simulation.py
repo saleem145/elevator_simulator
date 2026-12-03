@@ -1,8 +1,7 @@
 import argparse
 import csv
 
-from passenger import Passenger
-from system import System
+from src import Passenger, System
 
 def load_requests(filename):
 

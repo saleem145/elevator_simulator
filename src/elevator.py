@@ -1,6 +1,6 @@
 from collections import deque
 
-from passenger_collection import PassengerCollection
+from .passenger_collection import PassengerCollection
 
 class Elevator:
 

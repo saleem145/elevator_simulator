@@ -1,8 +1,8 @@
 import csv
 from statistics import mean
 
-from elevator import Elevator
-from schedulers import get_scheduler
+from .elevator import Elevator
+from .schedulers import get_scheduler
 
 class System:
 
