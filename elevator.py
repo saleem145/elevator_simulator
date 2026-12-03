@@ -1,3 +1,5 @@
+from collections import deque
+
 from passenger_collection import PassengerCollection
 
 class Elevator:
@@ -41,12 +43,7 @@ class Elevator:
     # --------------------------------------------------------
 
     def waiting_passenger_count(self, floor=None, direction=None):
-    """
-        Count waiting passengers.
-
-        floor: pickup floor (optional)
-        direction: UP or DOWN (optional)
-    """
+        """Count waiting passengers."""
 
         if direction == self.UP:
             return self.waiting_up.count(floor)
@@ -61,12 +58,7 @@ class Elevator:
                 self.waiting_down.count(floor) )
 
     def travelling_passenger_count(self, floor=None, direction=None):
-    """
-        Count onboard passengers.
-
-        floor: destination floor (optional)
-        direction: UP or DOWN (optional)
-    """
+        """Count onboard passengers."""
 
         if direction == self.UP:
             return self.travelling_up.count(floor)
@@ -88,6 +80,7 @@ class Elevator:
 
     def add_waiting_passenger(self, passenger):
         """Add an assigned passenger to the appropriate queue."""
+
         if not 0 <= passenger.source < self.num_floors:
             raise ValueError("Invalid source floor")
 
@@ -110,7 +103,7 @@ class Elevator:
         """Pick up passengers waiting at floor in current direction."""
 
         if self.direction == self.IDLE:
-            return deque()
+            raise ValueError("Only an elevator that is not idle can pickup passengers")
 
         available = self.available_capacity()
 
@@ -158,8 +151,41 @@ class Elevator:
             raise ValueError("Invalid elevator direction")
         self.direction = direction
 
+    def compute_direction(self):
+
+        floor = self.current_floor
+
+        if not self.has_waiting_passengers():
+            return self.IDLE
+
+        # Prioritize passengers at the current floor.
+        if self.waiting_up.count(floor):
+            return self.UP
+
+        if self.waiting_down.count(floor):
+            return self.DOWN
+
+        # Continue in the current direction if requests exist ahead.
+        if self.direction == self.UP:
+            if (self.waiting_up.next_floor_up(floor) is not None or
+                self.waiting_down.next_floor_up(floor) is not None):
+                return self.UP
+
+        if self.direction == self.DOWN:
+            if (self.waiting_up.next_floor_down(floor) is not None or
+                self.waiting_down.next_floor_down(floor) is not None):
+                return self.DOWN
+
+        # Otherwise, head toward the nearest waiting passenger.
+        floors = self.waiting_up.floors() + self.waiting_down.floors()
+
+        nearest = min(floors, key=lambda f: abs(f - floor))
+
+        return self.UP if nearest > floor else self.DOWN
+
     def move_one_floor(self):
         """Move one floor in the current direction."""
+
         if self.direction == self.UP:
             if self.current_floor < self.num_floors - 1:
                 self.current_floor += 1
@@ -175,36 +201,29 @@ class Elevator:
     # --------------------------------------------------------
 
     def update(self, current_time):
-    """
-        Perform one simulation time step.
-
-        1. Drop off passengers.
-        2. Pick up passengers if capacity allows.
-        3. If anyone boarded or got off, remain at this floor.
-        4. Otherwise move one floor in current direction.
-    """
+        """Perform one simulation time step."""
 
         floor = self.current_floor
 
         # First, drop off passengers.
         dropped_off = self.dropoff_passengers(floor, current_time)
 
+        # Compute direction
+        if not self.has_onboard_passengers():
+            self.set_direction(self.compute_direction())
+
         # Then, pick up passengers.
-        boarded = self.pickup_passengers(floor, current_time)
+        boarded = deque()
+        if not self.direction == self.IDLE:
+            boarded = self.pickup_passengers(floor, current_time)
 
         # If passengers boarded or exited, stay at this floor.
-        if dropped_off or boarded:
+        if dropped_off or boarded or self.direction == self.IDLE:
             return { "floor": floor,
                      "dropped_off": dropped_off,
                      "boarded": boarded,
                      "moved": False }
 
-        # Set direction to IDLE if elevator is empty
-
-        # Compute direction if elevator is IDLE
-
-
-        # Otherwise move one floor.
         moved = self.move_one_floor()
 
         return {
@@ -224,9 +243,6 @@ class Elevator:
     def has_onboard_passengers(self):
         return (not self.travelling_up.is_empty() or not self.travelling_down.is_empty())
 
-    def has_pending_passengers(self):
-        return self.has_waiting_passengers() or self.has_onboard_passengers()
-
     # --------------------------------------------------------
     # Print
     # --------------------------------------------------------
@@ -235,4 +251,4 @@ class Elevator:
         return ( f"Elevator {self.id}: "
                  f"floor={self.current_floor}, "
                  f"direction={self.direction}, "
-                 f"passengers={self.passenger_count()}/{self.capacity}" )
+                 f"passengers={self.travelling_passenger_count()}/{self.capacity}" )
