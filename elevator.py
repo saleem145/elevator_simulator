@@ -1,7 +1,8 @@
 class Elevator:
 
-    def __init__(self, capacity, min_floor, max_floor):
+    def __init__(self, id, capacity, min_floor, max_floor):
 
+        self.id = id
         self.capacity = capacity
         self.min_floor = min_floor
         self.max_floor = max_floor
