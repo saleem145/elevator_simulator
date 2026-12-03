@@ -1,4 +1,3 @@
-
 import csv
 from statistics import mean
 
@@ -7,7 +6,7 @@ from elevator import Elevator
 
 class System:
 
-    def __init__(self, capacity, num_floors, num_elevators):
+    def __init__(self, capacity, num_floors, num_elevators, scheduler_class):
 
         if num_elevators <= 0:
             raise ValueError("Number of elevators must be positive")
@@ -27,7 +26,7 @@ class System:
             for i in range(num_elevators)
         ]
 
-        self.next_elevator = 0
+        self.scheduler = scheduler_class(self.elevators)
 
         self.passengers = []
         self.passenger_ids = set()
@@ -40,15 +39,10 @@ class System:
     # --------------------------------------------------------
 
     def assign_elevator(self, passenger):
-        """Assign a passenger using round robin."""
 
-        elevator = self.elevators[self.next_elevator]
+        elevator = self.scheduler.select_elevator(passenger)
 
         elevator.add_waiting_passenger(passenger)
-
-        self.next_elevator = (
-            self.next_elevator + 1
-        ) % self.num_elevators
 
         return elevator
 

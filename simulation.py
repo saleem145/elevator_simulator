@@ -3,7 +3,7 @@ import csv
 
 from passenger import Passenger
 from system import System
-
+from scheduler import RoundRobinScheduler
 
 def load_requests(filename):
 
@@ -45,7 +45,8 @@ def main():
     system = System(
         capacity=args.capacity,
         num_floors=args.floors,
-        num_elevators=args.elevators
+        num_elevators=args.elevators,
+        scheduler_class=RoundRobinScheduler
     )
 
     system.run(requests)
