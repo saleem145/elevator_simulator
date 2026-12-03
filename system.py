@@ -2,15 +2,7 @@ import csv
 from statistics import mean
 
 from elevator import Elevator
-from round_robin_scheduler import RoundRobinScheduler
-
-def get_scheduler(scheduler):
-
-    if scheduler == "round_robin_scheduler":
-        return RoundRobinScheduler
-
-    return None
-
+from schedulers import get_scheduler
 
 class System:
 

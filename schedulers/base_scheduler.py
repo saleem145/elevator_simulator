@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 
 
-class Scheduler(ABC):
+class BaseScheduler(ABC):
 
     def __init__(self, elevators):
         self.elevators = elevators
