@@ -1,12 +1,44 @@
-import csv
-from statistics import mean
+
+import pandas as pd
 
 from .elevator import Elevator
 from .schedulers import get_scheduler
 
+
 class System:
 
-    def __init__(self, capacity, num_floors, num_elevators, heuristic, scheduler):
+    ELEVATOR_COLUMNS = [
+        "time",
+        "floor",
+        "direction",
+        "onboard_count",
+        "waiting_up_count",
+        "waiting_down_count",
+        "boarded_count",
+        "dropped_off_count",
+    ]
+
+    PASSENGER_COLUMNS = [
+        "passenger_id",
+        "elevator_id",
+        "request_time",
+        "source",
+        "destination",
+        "pickup_time",
+        "dropoff_time",
+        "wait_time",
+        "travel_time",
+        "total_time",
+    ]
+
+    def __init__(
+        self,
+        capacity,
+        num_floors,
+        num_elevators,
+        heuristic,
+        scheduler
+    ):
 
         if num_elevators <= 0:
             raise ValueError("Number of elevators must be positive")
@@ -17,6 +49,11 @@ class System:
         if num_floors <= 0:
             raise ValueError("Number of floors must be positive")
 
+        scheduler_class = get_scheduler(scheduler)
+
+        if scheduler_class is None:
+            raise ValueError("Must specify valid scheduler")
+
         self.capacity = capacity
         self.num_floors = num_floors
         self.num_elevators = num_elevators
@@ -26,17 +63,10 @@ class System:
             for i in range(num_elevators)
         ]
 
-        scheduler_class = get_scheduler(scheduler)
-        if scheduler_class is None:
-            raise ValueError("Must specify valid scheduler")
-
         self.scheduler = scheduler_class(self.elevators)
 
-        self.passengers = []
-        self.passenger_ids = set()
-
         self.current_time = 0
-        self.position_log = []
+        self.has_run = False
 
     # --------------------------------------------------------
     # Elevator assignment
@@ -51,40 +81,10 @@ class System:
         return elevator
 
     # --------------------------------------------------------
-    # Passenger requests
-    # --------------------------------------------------------
-
-    def add_request(self, passenger):
-        """Accept and immediately assign a passenger request."""
-
-        if passenger.id in self.passenger_ids:
-            raise ValueError("Duplicate passenger ID")
-
-        if passenger.request_time != self.current_time:
-            raise ValueError("Invalid request time")
-
-        if not 0 <= passenger.source < self.num_floors:
-            raise ValueError("Invalid source floor")
-
-        if not 0 <= passenger.destination < self.num_floors:
-            raise ValueError("Invalid destination floor")
-
-        if not passenger.is_waiting:
-            raise ValueError("Passenger has already boarded")
-
-        elevator = self.assign_elevator(passenger)
-
-        self.passengers.append(passenger)
-        self.passenger_ids.add(passenger.id)
-
-        return elevator
-
-    # --------------------------------------------------------
     # Simulation update
     # --------------------------------------------------------
 
     def update(self, current_time):
-        """Advance all elevators by one simulation time step."""
 
         if current_time != self.current_time:
             raise ValueError("Unexpected simulation time")
@@ -100,15 +100,6 @@ class System:
                 **event
             })
 
-        positions = {"time": current_time}
-
-        for elevator in self.elevators:
-            positions[f"elevator_{elevator.id}"] = (
-                elevator.current_floor
-            )
-
-        self.position_log.append(positions)
-
         self.current_time += 1
 
         return events
@@ -118,7 +109,6 @@ class System:
     # --------------------------------------------------------
 
     def has_pending_work(self):
-        """Check for waiting or onboard passengers."""
 
         return any(
             elevator.has_waiting_passengers()
@@ -126,28 +116,17 @@ class System:
             for elevator in self.elevators
         )
 
-    def all_completed(self):
-        """Check whether all accepted passengers completed."""
-
-        return all(
-            passenger.is_completed
-            for passenger in self.passengers
-        )
-
     # --------------------------------------------------------
     # Simulation runner
     # --------------------------------------------------------
 
     def run(self, requests, max_time=100000):
-        """
-        Run the simulation until all requests are served.
 
-        requests: iterable of Passenger objects.
-        max_time: maximum simulation time.
-        """
-
-        if self.current_time != 0 or self.passengers:
+        if self.has_run or self.current_time != 0:
             raise ValueError("Simulation has already started")
+
+        if max_time <= 0:
+            raise ValueError("max_time must be positive")
 
         requests = sorted(
             requests,
@@ -179,7 +158,16 @@ class System:
             if not passenger.is_waiting:
                 raise ValueError("Passenger already boarded")
 
+        # Local simulation data.
+        elevator_logs = [
+            [] for _ in range(self.num_elevators)
+        ]
+
+        passenger_elevators = {}
+
         next_request = 0
+
+        self.has_run = True
 
         while (
             next_request < len(requests)
@@ -191,7 +179,7 @@ class System:
                     "Simulation exceeded maximum time"
                 )
 
-            # Activate requests at the current time.
+            # Activate requests at current time.
             while (
                 next_request < len(requests)
                 and requests[next_request].request_time
@@ -200,124 +188,84 @@ class System:
 
                 passenger = requests[next_request]
 
-                self.add_request(passenger)
+                elevator = self.assign_elevator(passenger)
+
+                passenger_elevators[passenger.id] = elevator.id
 
                 next_request += 1
 
-            # Advance every elevator.
-            self.update(self.current_time)
+            # Advance elevators.
+            current_time = self.current_time
+            events = self.update(current_time)
 
-        if not self.all_completed():
+            # Record elevator states after update.
+            for i, (elevator, event) in enumerate(
+                zip(self.elevators, events)
+            ):
+
+                elevator_logs[i].append({
+                    "time": current_time,
+                    "floor": elevator.current_floor,
+                    "direction": elevator.direction,
+                    "onboard_count":
+                        elevator.travelling_passenger_count(),
+                    "waiting_up_count":
+                        elevator.waiting_passenger_count(
+                            direction=Elevator.UP
+                        ),
+                    "waiting_down_count":
+                        elevator.waiting_passenger_count(
+                            direction=Elevator.DOWN
+                        ),
+                    "boarded_count": len(event["boarded"]),
+                    "dropped_off_count": len(event["dropped_off"]),
+                })
+
+        if not all(p.is_completed for p in requests):
             raise RuntimeError(
                 "Simulation ended with incomplete passengers"
             )
 
-        return self.get_statistics()
+        # ----------------------------------------------------
+        # Construct elevator DataFrames
+        # ----------------------------------------------------
 
-    # --------------------------------------------------------
-    # Statistics
-    # --------------------------------------------------------
-
-    @staticmethod
-    def summarize_values(values):
-        """Calculate minimum, maximum and average."""
-
-        if not values:
-            return {
-                "min": None,
-                "max": None,
-                "average": None
-            }
-
-        return {
-            "min": min(values),
-            "max": max(values),
-            "average": mean(values)
-        }
-
-    def get_statistics(self):
-        """Return passenger summary statistics."""
-
-        completed = [
-            p for p in self.passengers
-            if p.is_completed
-        ]
-
-        wait_times = [
-            p.wait_time for p in completed
-        ]
-
-        travel_times = [
-            p.travel_time for p in completed
-        ]
-
-        total_times = [
-            p.total_time for p in completed
-        ]
-
-        return {
-            "total_passengers": len(self.passengers),
-            "completed_passengers": len(completed),
-            "simulation_time": self.current_time,
-            "wait_time": self.summarize_values(wait_times),
-            "travel_time": self.summarize_values(travel_times),
-            "total_time": self.summarize_values(total_times)
-        }
-
-    # --------------------------------------------------------
-    # Output
-    # --------------------------------------------------------
-
-    def write_positions(self, filename):
-        """Write elevator positions to CSV."""
-
-        fieldnames = ["time"] + [
-            f"elevator_{i}"
-            for i in range(self.num_elevators)
-        ]
-
-        with open(filename, "w", newline="") as file:
-
-            writer = csv.DictWriter(
-                file,
-                fieldnames=fieldnames
+        elevator_dfs = [
+            pd.DataFrame(
+                log,
+                columns=self.ELEVATOR_COLUMNS
             )
+            for log in elevator_logs
+        ]
 
-            writer.writeheader()
-            writer.writerows(self.position_log)
+        # ----------------------------------------------------
+        # Construct passenger DataFrame
+        # ----------------------------------------------------
 
-    def print_statistics(self):
-        """Print passenger summary statistics."""
+        passenger_records = []
 
-        stats = self.get_statistics()
+        for passenger in requests:
 
-        print("\nSimulation Statistics")
-        print("---------------------")
+            passenger_records.append({
+                "passenger_id": passenger.id,
+                "elevator_id":
+                    passenger_elevators[passenger.id],
+                "request_time": passenger.request_time,
+                "source": passenger.source,
+                "destination": passenger.destination,
+                "pickup_time": passenger.pickup_time,
+                "dropoff_time": passenger.dropoff_time,
+                "wait_time": passenger.wait_time,
+                "travel_time": passenger.travel_time,
+                "total_time": passenger.total_time,
+            })
 
-        print(
-            "Total passengers:",
-            stats["total_passengers"]
+        passenger_df = pd.DataFrame(
+            passenger_records,
+            columns=self.PASSENGER_COLUMNS
         )
 
-        print(
-            "Completed passengers:",
-            stats["completed_passengers"]
-        )
-
-        print(
-            "Simulation time:",
-            stats["simulation_time"]
-        )
-
-        for name in ("wait_time", "travel_time", "total_time"):
-
-            values = stats[name]
-
-            print(f"\n{name}:")
-
-            print("  Minimum:", values["min"])
-            print("  Maximum:", values["max"])
-            print("  Average:", values["average"])
+        return elevator_dfs, passenger_df
 
     # --------------------------------------------------------
     # Status
