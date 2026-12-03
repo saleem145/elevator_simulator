@@ -6,4 +6,4 @@ python generate_requests.py --passengers 100 --floors 20 --duration 100 --seed 4
 
 Next run the simulator
 
-python simulation.py --input data/requests.csv --elevators 4 --floors 52 --capacity 8 --output data/elevator_positions.py
+python simulation.py --input data/requests.csv --elevators 4 --floors 52 --capacity 8 --output data/elevator_positions.csv
