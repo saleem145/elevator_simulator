@@ -3,7 +3,6 @@ import csv
 
 from passenger import Passenger
 from system import System
-from scheduler import RoundRobinScheduler
 
 def load_requests(filename):
 
@@ -33,6 +32,7 @@ def main():
     parser.add_argument("--elevators", type=int, default=3)
     parser.add_argument("--floors", type=int, default=52)
     parser.add_argument("--capacity", type=int, default=4)
+    parser.add_argument("--scheduler", type=str, default="round_robin_scheduler")
     parser.add_argument(
         "--output",
         default="elevator_positions.csv"
@@ -46,7 +46,7 @@ def main():
         capacity=args.capacity,
         num_floors=args.floors,
         num_elevators=args.elevators,
-        scheduler_class=RoundRobinScheduler
+        scheduler=args.scheduler
     )
 
     system.run(requests)

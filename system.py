@@ -2,11 +2,19 @@ import csv
 from statistics import mean
 
 from elevator import Elevator
+from round_robin_scheduler import RoundRobinScheduler
+
+def get_scheduler(scheduler):
+
+    if scheduler == "round_robin_scheduler":
+        return RoundRobinScheduler
+
+    return None
 
 
 class System:
 
-    def __init__(self, capacity, num_floors, num_elevators, scheduler_class):
+    def __init__(self, capacity, num_floors, num_elevators, scheduler):
 
         if num_elevators <= 0:
             raise ValueError("Number of elevators must be positive")
@@ -25,6 +33,10 @@ class System:
             Elevator(i, capacity, num_floors)
             for i in range(num_elevators)
         ]
+
+        scheduler_class = get_scheduler(scheduler)
+        if scheduler_class is None:
+            raise ValueError("Must specify valid scheduler")
 
         self.scheduler = scheduler_class(self.elevators)
 
