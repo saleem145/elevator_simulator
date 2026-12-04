@@ -22,6 +22,9 @@ def mock_dependencies():
       - Scheduler selection algorithms.
 
     The scheduler mock returns the first elevator by default.
+
+    The Elevator mock accepts the initial_floor keyword argument
+    introduced by the updated System constructor.
     """
 
     with (
@@ -29,25 +32,41 @@ def mock_dependencies():
         patch("src.system.get_scheduler") as mock_get_scheduler
     ):
 
-        # Return a new mock elevator for each constructor call.
+        # Maintain a list of mock elevators created by System.
         elevators = []
 
-        def create_elevator(elevator_id, capacity, num_floors, heuristic):
+        def create_elevator(
+            elevator_id,
+            capacity,
+            num_floors,
+            heuristic,
+            initial_floor
+        ):
+            """
+            Create a mocked elevator with the same constructor
+            signature used by System.
+
+            The mock records its initial floor so that tests
+            can verify the elevator distribution algorithm.
+            """
 
             elevator = Mock()
 
             elevator.id = elevator_id
-            elevator.current_floor = 0
+            elevator.current_floor = initial_floor
             elevator.direction = ElevatorDirection.IDLE
 
+            # Default passenger counts.
             elevator.travelling_passenger_count.return_value = 0
             elevator.waiting_passenger_count.return_value = 0
 
+            # By default, no elevator has pending work.
             elevator.has_waiting_passengers.return_value = False
             elevator.has_onboard_passengers.return_value = False
 
+            # Default update event.
             elevator.update.return_value = {
-                "floor": 0,
+                "floor": initial_floor,
                 "boarded": [],
                 "dropped_off": [],
                 "moved": False
@@ -57,9 +76,10 @@ def mock_dependencies():
 
             return elevator
 
+        # Construct a new mock for every Elevator() invocation.
         mock_elevator_class.side_effect = create_elevator
 
-        # Preserve the direction constants used by System.run().
+        # Preserve direction constants used by System.run().
         mock_elevator_class.UP = ElevatorDirection.UP
         mock_elevator_class.DOWN = ElevatorDirection.DOWN
 
@@ -70,7 +90,7 @@ def mock_dependencies():
             return_value=scheduler
         )
 
-        # By default, assign requests to the first elevator.
+        # Default scheduler behavior: select elevator zero.
         scheduler.select_elevator.side_effect = (
             lambda passenger: elevators[0]
         )
@@ -100,8 +120,10 @@ def system(mock_dependencies):
     """
     Construct a System with two mocked elevators.
 
-    Each test receives a fresh System instance and
-    independent mocked dependencies.
+    With 20 floors, the initial elevator positions
+    should be floor 0 and floor 19.
+
+    Each test receives an independent System instance.
     """
 
     return System(
@@ -139,6 +161,7 @@ def test_initialization(system, mock_dependencies):
       - The scheduler.
       - The simulation clock.
       - The one-shot execution flag.
+      - The correct initial elevator positions.
     """
 
     assert system.capacity == 4
@@ -150,15 +173,114 @@ def test_initialization(system, mock_dependencies):
     assert system.current_time == 0
     assert system.has_run is False
 
+    # Verify both elevator constructor calls.
     mock_dependencies["elevator_class"].assert_has_calls([
-        call(0, 4, 20, "nearest_request_heuristic"),
-        call(1, 4, 20, "nearest_request_heuristic")
+        call(
+            0,
+            4,
+            20,
+            "nearest_request_heuristic",
+            initial_floor=0
+        ),
+        call(
+            1,
+            4,
+            20,
+            "nearest_request_heuristic",
+            initial_floor=19
+        )
     ])
+
+    assert mock_dependencies["elevator_class"].call_count == 2
 
     mock_dependencies["get_scheduler"].assert_called_once_with(
         "round_robin_scheduler"
     )
 
+
+# --------------------------------------------------------
+# Initial elevator floor distribution
+# --------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "num_floors,num_elevators,expected_floors",
+    [
+        (20, 1, [0]),
+        (20, 2, [0, 19]),
+        (20, 3, [0, 9, 19]),
+        (20, 4, [0, 6, 12, 19]),
+        (20, 5, [0, 4, 9, 14, 19]),
+        (52, 4, [0, 17, 34, 51]),
+        (1, 3, [0, 0, 0]),
+        (3, 5, [0, 0, 1, 1, 2]),
+    ]
+)
+def test_initial_elevator_floor_distribution(
+    mock_dependencies,
+    num_floors,
+    num_elevators,
+    expected_floors
+):
+    """
+    Verify that System distributes elevators evenly
+    across the available floors.
+
+    The initial floor calculation is:
+
+        i * (num_floors - 1) // (num_elevators - 1)
+
+    when num_elevators > 1.
+
+    Special cases:
+      - A single elevator starts at floor zero.
+      - A single-floor building places all elevators at zero.
+      - More elevators than floors may share starting floors.
+      - Integer division rounds down intermediate positions.
+
+    This test covers both branches of the initial_floor
+    conditional expression.
+    """
+
+    system = System(
+        capacity=4,
+        num_floors=num_floors,
+        num_elevators=num_elevators,
+        heuristic="nearest_request_heuristic",
+        scheduler="round_robin_scheduler"
+    )
+
+    # Extract the initial positions of the mocked elevators.
+    actual_floors = [
+        elevator.current_floor
+        for elevator in system.elevators
+    ]
+
+    assert actual_floors == expected_floors
+
+    # Verify that the correct number of elevators was created.
+    assert len(system.elevators) == num_elevators
+
+    assert (
+        mock_dependencies["elevator_class"].call_count
+        == num_elevators
+    )
+
+    # Verify every Elevator constructor received the
+    # expected initial_floor keyword argument.
+    for i, expected_floor in enumerate(expected_floors):
+
+        mock_dependencies["elevator_class"].assert_any_call(
+            i,
+            4,
+            num_floors,
+            "nearest_request_heuristic",
+            initial_floor=expected_floor
+        )
+
+
+# --------------------------------------------------------
+# Invalid system configuration
+# --------------------------------------------------------
 
 @pytest.mark.parametrize(
     "capacity,num_floors,num_elevators",
@@ -180,8 +302,12 @@ def test_invalid_configuration(
     """
     Verify that invalid system configurations are rejected.
 
-    No elevators should be constructed when basic
-    configuration validation fails.
+    Invalid configurations include:
+      - Zero or negative elevator capacity.
+      - Zero or negative number of floors.
+      - Zero or negative number of elevators.
+
+    No elevators should be constructed when validation fails.
     """
 
     with pytest.raises(ValueError):
@@ -217,6 +343,9 @@ def test_invalid_scheduler(mock_dependencies):
             heuristic="nearest_request_heuristic",
             scheduler="invalid_scheduler"
         )
+
+    # Scheduler validation happens before elevator creation.
+    mock_dependencies["elevator_class"].assert_not_called()
 
 
 def test_scheduler_receives_elevators(system, mock_dependencies):
@@ -722,19 +851,16 @@ def test_run_generates_dataframes(system, passenger):
 
 def test_string_representation(system):
     """
-    Verify that System's string representation
-    combines the representations of all elevators.
+    Verify that System joins the string representations
+    of its elevators using newline separators.
+
+    Replace the mocked elevator collection with strings
+    to isolate the formatting behavior of System.__str__().
     """
 
-    for i, elevator in enumerate(system.elevators):
-        elevator.__str__ = Mock(
-            return_value=f"Elevator {i}"
-        )
+    system.elevators = [
+        "Elevator 0",
+        "Elevator 1"
+    ]
 
-    # Magic methods on Mock objects are not always
-    # resolved through instance attributes.
-    # Instead, verify the result contains two lines.
-    result = str(system)
-
-    assert isinstance(result, str)
-    assert len(result.splitlines()) == 2
+    assert str(system) == "Elevator 0\nElevator 1"

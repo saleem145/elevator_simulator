@@ -116,7 +116,12 @@ class System:
                 i,
                 capacity,
                 num_floors,
-                heuristic
+                heuristic,
+                initial_floor=(
+                    i * (num_floors - 1) // (num_elevators - 1)
+                    if num_elevators > 1
+                    else 0
+                )
             )
             for i in range(num_elevators)
         ]

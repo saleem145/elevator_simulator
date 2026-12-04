@@ -1,4 +1,5 @@
 from .nearest_request_heuristic import NearestRequestHeuristic
+from .longest_waiting_passenger_heuristic import LongestWaitingPassengerHeuristic
 
 def get_heuristic(heuristic):
     """
@@ -35,6 +36,14 @@ def get_heuristic(heuristic):
     # passenger requests.
     if heuristic == "nearest_request_heuristic":
         return NearestRequestHeuristic
+
+    # Resolve the longest-waiting-passenger heuristic.
+    #
+    # This heuristic determines the elevator's direction
+    # using its current position, direction, and the longer
+    # waiting passenger.
+    if heuristic == "longest_waiting_passenger_heuristic":
+        return LongestWaitingPassengerHeuristic
 
     # Return None if the requested heuristic is unknown.
     #
