@@ -1,8 +1,45 @@
+
 from .nearest_request_heuristic import NearestRequestHeuristic
 
-def get_heuristic(heuristic):
 
+def get_heuristic(heuristic):
+    """
+    Return the direction heuristic class corresponding
+    to a given name.
+
+    This function acts as a registry for the available
+    elevator direction-selection heuristics.
+
+    It allows the simulation to select a heuristic by name
+    without importing the implementation directly.
+
+    Args:
+        heuristic: String identifying the direction heuristic.
+
+    Returns:
+        The corresponding heuristic class if recognized.
+        None if the heuristic name is not supported.
+
+    Supported heuristics:
+        - nearest_request_heuristic:
+          Selects the elevator's direction based on the
+          nearest waiting request, while considering its
+          current direction of travel.
+
+    Additional direction heuristics can be registered here
+    as they are implemented.
+    """
+
+    # Resolve the nearest-request heuristic.
+    #
+    # This heuristic determines the elevator's direction
+    # using its current position, direction, and waiting
+    # passenger requests.
     if heuristic == "nearest_request_heuristic":
         return NearestRequestHeuristic
 
+    # Return None if the requested heuristic is unknown.
+    #
+    # The Elevator constructor is responsible for detecting
+    # this condition and raising an appropriate exception.
     return None
