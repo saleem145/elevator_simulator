@@ -163,3 +163,40 @@ def plot_passengers(passenger_df, bins=30): # pragma: no cover
     # Adjust spacing between subplots.
     plt.tight_layout()
     plt.show()
+
+
+def plot_travel_distance_vs_time(passenger_df): # pragma: no cover
+    """
+    Plot passenger travel distance versus travel time.
+
+    Travel distance is measured in floors:
+        abs(destination - source)
+
+    Each point represents one completed passenger trip.
+    """
+
+    # Calculate the number of floors travelled.
+    distance = (
+        passenger_df["destination"] - passenger_df["source"]
+    ).abs()
+
+    # Get travel times.
+    travel_time = passenger_df["travel_time"]
+
+    # Create scatter plot.
+    plt.figure(figsize=(12, 6))
+
+    plt.scatter(
+        distance,
+        travel_time,
+        s=15,
+        alpha=0.5
+    )
+
+    plt.xlabel("Travel Distance (Floors)")
+    plt.ylabel("Travel Time (Simulation Steps)")
+    plt.title("Passenger Travel Distance vs Travel Time")
+
+    plt.grid(True)
+    plt.tight_layout()
+    plt.show()
