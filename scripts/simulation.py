@@ -1,6 +1,7 @@
 import argparse
 
-from src.fileio import load_requests, write_results, print_statistics
+from src.utils.requests import load_requests
+from src.utils.logger import write_results, print_statistics
 from src.system import System
 
 def main():
