@@ -497,6 +497,68 @@ def test_invalid_max_time(system):
         system.run([], max_time=0)
 
 
+def test_negative_request_time(system):
+    """
+    Verify that System.run() rejects a passenger request
+    with a negative request time.
+
+    The real Passenger constructor already rejects negative
+    request times, so we use a mock to bypass that validation.
+
+    This isolates and tests System's own validation logic.
+    """
+
+    passenger = Mock()
+
+    passenger.id = "P1"
+    passenger.source = 0
+    passenger.destination = 5
+    passenger.request_time = -1
+    passenger.is_waiting = True
+
+    with pytest.raises(
+        ValueError,
+        match="Invalid request time"
+    ):
+        system.run([passenger])
+
+    # Validation should fail before the simulation starts.
+    assert system.has_run is False
+    assert system.current_time == 0
+
+
+def test_source_equals_destination(system):
+    """
+    Verify that System.run() rejects a passenger whose
+    source and destination floors are identical.
+
+    The real Passenger constructor prevents this condition,
+    so we use a mock passenger to test System's independent
+    validation logic.
+
+    Both floors are valid within the building, ensuring
+    that the intended validation branch is reached.
+    """
+
+    passenger = Mock()
+
+    passenger.id = "P1"
+    passenger.source = 5
+    passenger.destination = 5
+    passenger.request_time = 0
+    passenger.is_waiting = True
+
+    with pytest.raises(
+        ValueError,
+        match="Source equals destination"
+    ):
+        system.run([passenger])
+
+    # Validation should fail before any elevator is assigned.
+    assert system.has_run is False
+    assert system.current_time == 0
+
+
 # --------------------------------------------------------
 # Simulation lifecycle
 # --------------------------------------------------------

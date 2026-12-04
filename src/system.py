@@ -473,7 +473,7 @@ class System:
         if not all(p.is_completed for p in requests):
             raise RuntimeError(
                 "Simulation ended with incomplete passengers"
-            )
+            )   # pragma: no cover
 
         # ----------------------------------------------------
         # Construct elevator DataFrames
