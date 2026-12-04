@@ -1,4 +1,5 @@
 from collections import deque
+from random import randrange
 
 from .passenger_collection import PassengerCollection
 from .direction_heuristics.heuristic import get_heuristic
@@ -31,7 +32,7 @@ class Elevator:
         capacity,
         num_floors,
         heuristic,
-        initial_floor=0
+        initial_floor=None
     ):
         """
         Initialize an elevator.
@@ -51,15 +52,19 @@ class Elevator:
         if num_floors <= 0:
             raise ValueError("Number of floors must be positive")
 
-        if not 0 <= initial_floor < num_floors:
-            raise ValueError("Invalid initial floor")
+        if initial_floor is not None:
+            if not 0 <= initial_floor < num_floors:
+                raise ValueError("Invalid initial floor")
 
         self.id = elevator_id
         self.capacity = capacity
         self.num_floors = num_floors
 
         # All elevators start stationary.
-        self.current_floor = initial_floor
+        if initial_floor is None:
+            self.current_floor = randrange(num_floors)
+        else:
+            self.current_floor = initial_floor
         self.direction = self.IDLE
 
         # Waiting passengers are indexed by their pickup floor.
