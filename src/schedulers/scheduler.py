@@ -1,4 +1,5 @@
 from .round_robin_scheduler import RoundRobinScheduler
+from .estimated_wait_time_scheduler import EstimatedWaitTimeScheduler
 
 def get_scheduler(scheduler):
     """
@@ -20,6 +21,8 @@ def get_scheduler(scheduler):
     Supported schedulers:
         - round_robin_scheduler: Assigns passengers to elevators
           sequentially in a circular order.
+        - estimated_wait_time_scheduler: Assigns passengers to elevators
+          based on estimate wait time.
 
     Additional scheduling algorithms can be registered here
     as they are implemented.
@@ -29,6 +32,11 @@ def get_scheduler(scheduler):
     # to elevators in a fixed, repeating sequence.
     if scheduler == "round_robin_scheduler":
         return RoundRobinScheduler
+
+    # Estimated-wait-time scheduling assigns passenger requests
+    # to elevators based on estimated wait time.
+    if scheduler == "estimated_wait_time_scheduler":
+        return EstimatedWaitTimeScheduler
 
     # Return None when the requested scheduler is unknown.
     #

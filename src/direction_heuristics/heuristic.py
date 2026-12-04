@@ -24,6 +24,9 @@ def get_heuristic(heuristic):
           Selects the elevator's direction based on the
           nearest waiting request, while considering its
           current direction of travel.
+        - longest_waiting_passenger_heuristic:
+          Selects the elevator's direction based on the
+          location of the longest waiting passenger.
 
     Additional direction heuristics can be registered here
     as they are implemented.
