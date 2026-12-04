@@ -1,6 +1,4 @@
-
 from .base_direction_heuristic import BaseDirectionHeuristic
-
 
 class NearestRequestHeuristic(BaseDirectionHeuristic):
     """

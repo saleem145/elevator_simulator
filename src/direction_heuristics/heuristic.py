@@ -1,6 +1,4 @@
-
 from .nearest_request_heuristic import NearestRequestHeuristic
-
 
 def get_heuristic(heuristic):
     """
