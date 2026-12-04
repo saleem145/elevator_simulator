@@ -62,4 +62,4 @@ class BaseScheduler(ABC):
         the elevator. Registration is handled by System.
         """
 
-        pass
+        pass  # pragma: no cover

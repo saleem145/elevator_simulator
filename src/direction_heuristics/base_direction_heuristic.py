@@ -69,4 +69,4 @@ class BaseDirectionHeuristic(ABC):
         the result using set_direction().
         """
 
-        pass
+        pass  # pragma: no cover
