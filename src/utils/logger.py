@@ -1,6 +1,4 @@
-
 from pathlib import Path
-
 
 # --------------------------------------------------------
 # Write simulation results

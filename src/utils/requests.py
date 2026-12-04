@@ -1,8 +1,6 @@
-
 import csv
 
 from src import Passenger
-
 
 def load_requests(filename):
     """
