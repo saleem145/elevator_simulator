@@ -1,4 +1,3 @@
-
 from collections import deque
 
 from .passenger_collection import PassengerCollection

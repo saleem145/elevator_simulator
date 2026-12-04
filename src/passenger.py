@@ -1,4 +1,3 @@
-
 class Passenger:
     """
     Represents a passenger requesting elevator transportation.
