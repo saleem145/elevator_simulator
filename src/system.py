@@ -1,3 +1,4 @@
+
 import pandas as pd
 
 from .elevator import Elevator
@@ -9,14 +10,21 @@ class System:
     Manages the elevator simulation.
 
     The system is responsible for:
-      - Creating and managing multiple elevators.
+      - Managing a collection of elevators.
       - Assigning passenger requests using a configurable scheduler.
       - Advancing all elevators through discrete time steps.
       - Tracking elevator states and passenger assignments.
       - Producing pandas DataFrames containing simulation results.
 
-    Each elevator uses its own configurable direction heuristic
-    to determine its movement when no passengers are onboard.
+    Elevators are constructed outside System and passed into
+    the constructor.
+
+    This allows the simulation to support heterogeneous elevators
+    with different:
+      - Passenger capacities.
+      - Initial floors.
+      - Direction-selection heuristics.
+      - Floor restrictions (when supported by Elevator).
 
     The scheduler determines which elevator is assigned to
     each incoming passenger request.
@@ -24,8 +32,12 @@ class System:
     The simulation is designed to run once per System instance.
     """
 
-    # Columns recorded for each elevator at every simulation
-    # time step. Each elevator produces a separate DataFrame.
+    # --------------------------------------------------------
+    # Elevator output columns
+    # --------------------------------------------------------
+
+    # Each elevator produces a separate DataFrame containing
+    # its state at every simulation time step.
     ELEVATOR_COLUMNS = [
         "time",
         "floor",
@@ -37,7 +49,10 @@ class System:
         "dropped_off_count",
     ]
 
-    # Columns recorded for each passenger after the simulation.
+    # --------------------------------------------------------
+    # Passenger output columns
+    # --------------------------------------------------------
+
     # All passengers are included in a single DataFrame.
     PASSENGER_COLUMNS = [
         "passenger_id",
@@ -52,47 +67,95 @@ class System:
         "total_time",
     ]
 
+    # --------------------------------------------------------
+    # Initialization
+    # --------------------------------------------------------
+
     def __init__(
         self,
-        capacity,
         num_floors,
-        num_elevators,
-        heuristic,
+        elevators,
         scheduler
     ):
         """
-        Initialize the elevator system.
+        Initialize the elevator simulation system.
 
         Args:
-            capacity: Maximum number of passengers per elevator.
-            num_floors: Number of floors in the building.
-            num_elevators: Number of elevators in the system.
-            heuristic: Name of the direction heuristic used
-                       by each elevator.
-            scheduler: Name of the elevator assignment scheduler.
+            num_floors:
+                Total number of floors in the building.
+
+            elevators:
+                List of already instantiated Elevator objects.
+
+                Each elevator may have its own capacity,
+                initial floor, and direction heuristic.
+
+                Elevator construction is handled separately,
+                for example by create_identical_elevators()
+                in create_elevators.py.
+
+            scheduler:
+                Name of the elevator scheduling algorithm.
 
         Raises:
-            ValueError: If the system configuration is invalid
-                        or the scheduler is not recognized.
+            ValueError:
+                If the number of floors is invalid,
+                no elevators are supplied, elevator IDs
+                are invalid, or the scheduler is unknown.
         """
 
-        # Validate the system configuration.
-        if num_elevators <= 0:
-            raise ValueError(
-                "Number of elevators must be positive"
-            )
-
-        if capacity <= 0:
-            raise ValueError(
-                "Capacity must be positive"
-            )
+        # ----------------------------------------------------
+        # Validate building configuration
+        # ----------------------------------------------------
 
         if num_floors <= 0:
             raise ValueError(
                 "Number of floors must be positive"
             )
 
-        # Resolve the scheduler name to its implementation class.
+        # Convert the supplied collection to a list.
+        #
+        # This allows callers to supply tuples or other
+        # iterable collections of Elevator objects.
+        self.elevators = list(elevators)
+
+        # Require at least one elevator.
+        if not self.elevators:
+            raise ValueError(
+                "At least one elevator is required"
+            )
+
+        # ----------------------------------------------------
+        # Validate elevator configuration
+        # ----------------------------------------------------
+
+        # The simulation currently uses elevator IDs as
+        # indices into its list of elevator DataFrames.
+        #
+        # Therefore, require IDs to be consecutive,
+        # starting from zero, and matching list positions.
+        for i, elevator in enumerate(self.elevators):
+
+            if not isinstance(elevator, Elevator):
+                raise TypeError(
+                    "All elevators must be Elevator instances"
+                )
+
+            if elevator.id != i:
+                raise ValueError(
+                    "Elevator IDs must match their list indices"
+                )
+
+            # Every elevator must operate in the same building.
+            if elevator.num_floors != num_floors:
+                raise ValueError(
+                    "Elevator floor count does not match building"
+                )
+
+        # ----------------------------------------------------
+        # Resolve scheduler
+        # ----------------------------------------------------
+
         scheduler_class = get_scheduler(scheduler)
 
         if scheduler_class is None:
@@ -100,37 +163,28 @@ class System:
                 "Must specify valid scheduler"
             )
 
-        # Store system configuration.
-        self.capacity = capacity
+        # ----------------------------------------------------
+        # Store system configuration
+        # ----------------------------------------------------
+
         self.num_floors = num_floors
-        self.num_elevators = num_elevators
 
-        # Create the elevators.
-        #
-        # Each elevator receives the same heuristic name,
-        # but constructs its own heuristic instance.
-        #
-        # All elevators start at floor zero by default.
-        self.elevators = [
-            Elevator(
-                i,
-                capacity,
-                num_floors,
-                heuristic,
-                initial_floor=(
-                    i * (num_floors - 1) // (num_elevators - 1)
-                    if num_elevators > 1
-                    else 0
-                )
-            )
-            for i in range(num_elevators)
-        ]
+        # Number of elevators is derived from the supplied list.
+        self.num_elevators = len(self.elevators)
 
-        # Create the scheduler and provide access to all
-        # elevators so it can make assignment decisions.
+        # ----------------------------------------------------
+        # Initialize scheduler
+        # ----------------------------------------------------
+
+        # The scheduler receives all elevators and can inspect
+        # their current state when assigning passengers.
         self.scheduler = scheduler_class(self.elevators)
 
-        # Simulation clock, measured in discrete time steps.
+        # ----------------------------------------------------
+        # Initialize simulation state
+        # ----------------------------------------------------
+
+        # Simulation clock measured in discrete time steps.
         self.current_time = 0
 
         # Prevent the same System instance from running
@@ -148,11 +202,12 @@ class System:
         The scheduler selects the elevator according to its
         assignment algorithm.
 
-        The passenger is then added to that elevator's
+        The passenger is then added to the selected elevator's
         waiting collection.
 
         Args:
-            passenger: Passenger requesting elevator service.
+            passenger:
+                Passenger requesting elevator service.
 
         Returns:
             The Elevator object assigned to the passenger.
@@ -181,15 +236,17 @@ class System:
           - Moves one floor if no boarding or dropoff occurs.
 
         Args:
-            current_time: Expected simulation time.
+            current_time:
+                Expected simulation time.
 
         Returns:
             A list of dictionaries, one per elevator,
             containing the elevator ID and update events.
 
         Raises:
-            ValueError: If current_time does not match
-                        the system's simulation clock.
+            ValueError:
+                If current_time does not match the
+                system's simulation clock.
         """
 
         # Ensure updates occur in chronological order.
@@ -249,6 +306,7 @@ class System:
         Execute the elevator simulation.
 
         Passenger requests are processed in chronological order.
+
         At each simulation time step:
 
           1. Activate all requests scheduled for the current time.
@@ -264,8 +322,11 @@ class System:
         converted into pandas DataFrames.
 
         Args:
-            requests: Iterable of Passenger objects.
-            max_time: Maximum number of simulation time steps.
+            requests:
+                Iterable of Passenger objects.
+
+            max_time:
+                Maximum number of simulation time steps.
 
         Returns:
             A tuple (elevator_dfs, passenger_df), where:
@@ -279,12 +340,19 @@ class System:
                   assignments, and timing information.
 
         Raises:
-            ValueError: If the simulation has already started,
-                        max_time is invalid, or a passenger
-                        request is invalid.
-            RuntimeError: If the simulation exceeds max_time
-                          or ends with incomplete passengers.
+            ValueError:
+                If the simulation has already started,
+                max_time is invalid, or a passenger
+                request is invalid.
+
+            RuntimeError:
+                If the simulation exceeds max_time
+                or ends with incomplete passengers.
         """
+
+        # ----------------------------------------------------
+        # Validate simulation state
+        # ----------------------------------------------------
 
         # Prevent multiple runs on the same System instance.
         if self.has_run or self.current_time != 0:
@@ -296,6 +364,10 @@ class System:
             raise ValueError(
                 "max_time must be positive"
             )
+
+        # ----------------------------------------------------
+        # Sort passenger requests
+        # ----------------------------------------------------
 
         # Sort requests by arrival time.
         #
@@ -475,10 +547,10 @@ class System:
 
         # Every accepted passenger must have reached
         # their destination.
-        if not all(p.is_completed for p in requests):
+        if not all(p.is_completed for p in requests): # pragma: no cover
             raise RuntimeError(
                 "Simulation ended with incomplete passengers"
-            )   # pragma: no cover
+            )
 
         # ----------------------------------------------------
         # Construct elevator DataFrames

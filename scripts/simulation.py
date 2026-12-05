@@ -1,5 +1,6 @@
 import argparse
 
+from src.create_elevators import create_identical_elevators
 from src.utils.requests import load_requests
 from src.utils.logger import write_results, print_statistics
 from src.system import System
@@ -17,22 +18,25 @@ def main():
 
       1. Parse simulation configuration from the command line.
       2. Load passenger requests from a CSV file.
-      3. Initialize the elevator system with the selected
-         scheduler and direction heuristic.
-      4. Execute the simulation.
-      5. Write elevator and passenger results to CSV files.
-      6. Print summary statistics.
+      3. Construct elevators using create_identical_elevators().
+      4. Initialize System with the constructed elevators
+         and the selected scheduling algorithm.
+      5. Execute the simulation.
+      6. Write elevator and passenger results to CSV files.
+      7. Print summary statistics.
+
+    Elevator construction is handled separately from System,
+    allowing future support for heterogeneous elevators,
+    including zoned and express elevators.
 
     The simulation logic is implemented in System.
-    This script is responsible only for configuration,
-    execution, and reporting.
+    This script handles configuration, execution, and reporting.
     """
 
     # ----------------------------------------------------
     # Parse command-line arguments
     # ----------------------------------------------------
 
-    # Create the command-line argument parser.
     parser = argparse.ArgumentParser(
         description="Run an elevator simulation"
     )
@@ -41,14 +45,12 @@ def main():
     #
     # Expected columns:
     #   time, id, source, dest
-    #
-    # This argument is required.
     parser.add_argument(
         "--input",
         required=True
     )
 
-    # Number of elevators in the simulated building.
+    # Number of elevators to construct.
     parser.add_argument(
         "--elevators",
         type=int,
@@ -74,11 +76,7 @@ def main():
 
     # Direction-selection heuristic used by each elevator.
     #
-    # The heuristic determines which direction an elevator
-    # should travel when it has no onboard passengers.
-    #
-    # The name is resolved to a heuristic implementation
-    # by the Elevator class.
+    # Each Elevator creates its own heuristic instance.
     parser.add_argument(
         "--heuristic",
         type=str,
@@ -87,11 +85,8 @@ def main():
 
     # Elevator scheduling algorithm.
     #
-    # The scheduler determines which elevator is assigned
-    # to each incoming passenger request.
-    #
-    # The name is resolved to a scheduler implementation
-    # by the System class.
+    # The scheduler selects which elevator serves
+    # each incoming passenger request.
     parser.add_argument(
         "--scheduler",
         type=str,
@@ -100,18 +95,15 @@ def main():
 
     # Directory where simulation results will be written.
     #
-    # Each elevator produces a separate CSV file.
+    # One CSV file is generated per elevator.
     # Passenger results are written to passengers.csv.
-    #
-    # The output directory is created automatically
-    # by write_results() if it does not exist.
     parser.add_argument(
         "--output",
         default="data/results",
         help="Directory for simulation output files"
     )
 
-    # Parse the command-line arguments.
+    # Parse command-line arguments.
     args = parser.parse_args()
 
     # ----------------------------------------------------
@@ -126,26 +118,51 @@ def main():
     #   - Destination floor.
     #   - Request time.
     #
-    # Request validation and chronological sorting
-    # are handled by System.run().
+    # System.run() handles validation and chronological sorting.
     requests = load_requests(args.input)
+
+    # ----------------------------------------------------
+    # Construct elevators
+    # ----------------------------------------------------
+
+    # Construct the requested number of identical elevators.
+    #
+    # All elevators share:
+    #   - Passenger capacity.
+    #   - Building floor count.
+    #   - Direction-selection heuristic.
+    #
+    # Their initial floors are distributed approximately
+    # evenly throughout the building.
+    #
+    # For example, four elevators in a 52-floor building
+    # start at floors 0, 17, 34, and 51.
+    #
+    # Elevator creation is handled outside System so that
+    # future configurations can include elevators with
+    # different capacities, heuristics, and served floors.
+    elevators = create_identical_elevators(
+        num_elevators=args.elevators,
+        num_floors=args.floors,
+        capacity=args.capacity,
+        heuristic=args.heuristic
+    )
 
     # ----------------------------------------------------
     # Initialize elevator system
     # ----------------------------------------------------
 
-    # Create the elevator system using the configuration
-    # supplied through the command line.
+    # System now receives the instantiated elevators.
     #
-    # System constructs the elevators and initializes
-    # the selected scheduling algorithm.
+    # It no longer constructs elevators internally
+    # or accepts capacity, num_elevators, and heuristic
+    # as constructor arguments.
     #
-    # Each elevator creates its own direction heuristic.
+    # The scheduler receives the elevator collection
+    # and uses it to assign passenger requests.
     system = System(
-        capacity=args.capacity,
         num_floors=args.floors,
-        num_elevators=args.elevators,
-        heuristic=args.heuristic,
+        elevators=elevators,
         scheduler=args.scheduler
     )
 
@@ -156,31 +173,31 @@ def main():
     # Execute the simulation until all passenger requests
     # have been processed and all trips are completed.
     #
-    # The simulation returns:
+    # Returns:
     #
     # elevator_dfs:
-    #     A list of pandas DataFrames, one per elevator.
-    #     Each DataFrame records the elevator's state
-    #     at every simulation time step.
+    #     List of pandas DataFrames, one per elevator.
+    #     Each DataFrame records elevator state at every
+    #     simulation time step.
     #
     # passenger_df:
-    #     A pandas DataFrame containing all passenger
-    #     assignments, pickup/dropoff times, and trip durations.
+    #     DataFrame containing passenger assignments,
+    #     pickup/dropoff timestamps, and trip durations.
     elevator_dfs, passenger_df = system.run(requests)
 
     # ----------------------------------------------------
     # Write simulation results
     # ----------------------------------------------------
 
-    # Save the simulation results to CSV files.
+    # Write elevator and passenger DataFrames to CSV files.
     #
-    # Example output:
+    # Example:
     #   data/results/elevator_0.csv
     #   data/results/elevator_1.csv
     #   data/results/elevator_2.csv
     #   data/results/passengers.csv
     #
-    # The number of elevator files depends on --elevators.
+    # The number of elevator CSV files depends on --elevators.
     write_results(
         elevator_dfs,
         passenger_df,
@@ -191,8 +208,7 @@ def main():
     # Print simulation statistics
     # ----------------------------------------------------
 
-    # Calculate and display summary statistics, including:
-    #
+    # Calculate and display:
     #   - Total passengers.
     #   - Completed passengers.
     #   - Simulation duration.
@@ -200,8 +216,7 @@ def main():
     #   - Minimum, maximum, and average travel time.
     #   - Minimum, maximum, and average total trip time.
     #
-    # Statistics are calculated from the returned DataFrames,
-    # keeping reporting logic separate from System.
+    # Reporting remains separate from System.
     print_statistics(
         elevator_dfs,
         passenger_df
@@ -214,8 +229,5 @@ def main():
 
 # Execute main() only when this module is run directly
 # or invoked using Python's -m option.
-#
-# Importing this module from another Python file
-# will not automatically execute the simulation.
 if __name__ == "__main__":
     main()
