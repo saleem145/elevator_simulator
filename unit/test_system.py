@@ -17,21 +17,26 @@ def mock_dependencies():
     """
     Provide two mocked elevators and a mocked scheduler.
 
-    System now receives elevator objects rather than
-    constructing them internally.
+    System receives elevator objects rather than constructing
+    them internally.
 
-    Mock(spec=Elevator) allows the mocked elevators to
-    satisfy System's isinstance(elevator, Elevator) check,
-    while letting tests control elevator behavior.
+    Mock(spec=Elevator) allows the mocked elevators to satisfy
+    System's isinstance(elevator, Elevator) check while letting
+    tests control elevator behavior.
 
-    The elevators start at floors 0 and 19.
+    Initial configuration:
+      - Elevator 0: Floor 0
+      - Elevator 1: Floor 19
+      - Building: 20 floors
+
+    Both elevators initially have no pending work.
     """
 
-    # Create two mock elevators.
     elevators = []
 
     for i, floor in enumerate((0, 19)):
 
+        # Create a mock that behaves like an Elevator.
         elevator = Mock(spec=Elevator)
 
         # Elevator identity and building configuration.
@@ -46,11 +51,11 @@ def mock_dependencies():
         elevator.travelling_passenger_count.return_value = 0
         elevator.waiting_passenger_count.return_value = 0
 
-        # By default, elevators have no pending work.
+        # By default, no passengers are waiting or onboard.
         elevator.has_waiting_passengers.return_value = False
         elevator.has_onboard_passengers.return_value = False
 
-        # Default update event.
+        # Default elevator update event.
         elevator.update.return_value = {
             "floor": floor,
             "boarded": [],
@@ -60,15 +65,16 @@ def mock_dependencies():
 
         elevators.append(elevator)
 
-    # Mock only the scheduler factory.
+    # Mock the scheduler factory.
     #
     # Elevator construction is no longer performed by System.
     with patch("src.system.get_scheduler") as mock_get_scheduler:
 
         scheduler = Mock()
 
-        # get_scheduler() returns a scheduler class or factory.
-        # Calling that factory returns our mocked scheduler.
+        # get_scheduler() returns a scheduler class.
+        #
+        # Calling that class constructs our mocked scheduler.
         mock_get_scheduler.return_value = Mock(
             return_value=scheduler
         )
@@ -90,15 +96,15 @@ def system(mock_dependencies):
     """
     Construct a fresh System using two supplied elevators.
 
-    The System constructor no longer accepts capacity,
-    num_elevators, or heuristic.
+    System now accepts only:
+      - elevators
+      - scheduler
 
-    Those properties are determined when the elevators
-    are constructed outside System.
+    The number of elevators and building floor count
+    are derived from the elevator objects.
     """
 
     return System(
-        num_floors=20,
         elevators=mock_dependencies["elevators"],
         scheduler="round_robin_scheduler",
     )
@@ -125,26 +131,31 @@ def passenger():
 def test_initialization(system, mock_dependencies):
     """
     Verify that System:
-      - Stores the building floor count.
+      - Derives the building floor count.
       - Accepts the supplied elevators.
-      - Derives the elevator count.
+      - Derives the number of elevators.
       - Initializes the scheduler.
       - Initializes the simulation clock.
       - Has not yet executed a simulation.
     """
 
+    # Building floor count comes from the first elevator.
     assert system.num_floors == 20
+
+    # Number of elevators comes from the supplied collection.
     assert system.num_elevators == 2
 
-    # System contains the supplied elevator objects.
+    # System retains the supplied elevator objects.
     assert system.elevators == mock_dependencies["elevators"]
 
-    # System makes a shallow copy of the list.
+    # System creates a shallow copy of the list.
     assert system.elevators is not mock_dependencies["elevators"]
 
+    # Initial simulation state.
     assert system.current_time == 0
     assert system.has_run is False
 
+    # Verify that the scheduler factory was called correctly.
     mock_dependencies["get_scheduler"].assert_called_once_with(
         "round_robin_scheduler"
     )
@@ -155,22 +166,27 @@ def test_constructor_copies_elevator_list(mock_dependencies):
     Verify that System makes a shallow copy of the
     supplied elevator collection.
 
-    Modifying the caller's list should not change
-    the elevator collection stored by System.
+    Modifying the caller's list after construction
+    should not modify System's elevator list.
+
+    The Elevator objects themselves are not copied.
     """
 
     original = mock_dependencies["elevators"]
 
     system = System(
-        num_floors=20,
         elevators=original,
         scheduler="round_robin_scheduler"
     )
 
-    # Modify the original list after System construction.
+    # Verify that the same elevator objects are retained.
+    assert system.elevators[0] is original[0]
+    assert system.elevators[1] is original[1]
+
+    # Modify the caller's list.
     original.clear()
 
-    # System retains its original elevator references.
+    # System still retains both elevators.
     assert len(system.elevators) == 2
 
 
@@ -184,48 +200,104 @@ def test_constructor_accepts_tuple(mock_dependencies):
     elevators = tuple(mock_dependencies["elevators"])
 
     system = System(
-        num_floors=20,
         elevators=elevators,
         scheduler="round_robin_scheduler"
     )
 
+    assert isinstance(system.elevators, list)
     assert system.elevators == list(elevators)
+
+
+# --------------------------------------------------------
+# Derived building configuration
+# --------------------------------------------------------
+
+def test_num_floors_derived_from_first_elevator(
+    mock_dependencies
+):
+    """
+    Verify that System derives num_floors from the
+    first elevator rather than receiving it as an
+    explicit constructor argument.
+
+    Both elevators are configured for a 52-floor building.
+    """
+
+    elevators = mock_dependencies["elevators"]
+
+    # Change both elevators to use a 52-floor building.
+    for elevator in elevators:
+        elevator.num_floors = 52
+
+    system = System(
+        elevators=elevators,
+        scheduler="round_robin_scheduler"
+    )
+
+    assert system.num_floors == 52
+    assert system.num_elevators == 2
+
+
+def test_single_elevator(mock_dependencies):
+    """
+    Verify that System supports a single elevator.
+
+    The building floor count should be derived from
+    that elevator, and the elevator count should be one.
+
+    This is an important edge case because System
+    no longer receives num_elevators explicitly.
+    """
+
+    elevator = mock_dependencies["elevators"][0]
+
+    system = System(
+        elevators=[elevator],
+        scheduler="round_robin_scheduler"
+    )
+
+    assert system.num_floors == 20
+    assert system.num_elevators == 1
+
+    assert len(system.elevators) == 1
+    assert system.elevators[0] is elevator
+
+
+def test_different_elevator_capacities(mock_dependencies):
+    """
+    Verify that System accepts elevators with different
+    passenger capacities.
+
+    System does not enforce a common capacity because
+    capacity belongs to individual elevators.
+
+    This supports future heterogeneous elevator systems.
+    """
+
+    elevators = mock_dependencies["elevators"]
+
+    elevators[0].capacity = 4
+    elevators[1].capacity = 12
+
+    system = System(
+        elevators=elevators,
+        scheduler="round_robin_scheduler"
+    )
+
+    assert system.elevators[0].capacity == 4
+    assert system.elevators[1].capacity == 12
 
 
 # --------------------------------------------------------
 # Invalid system configuration
 # --------------------------------------------------------
 
-@pytest.mark.parametrize(
-    "num_floors",
-    [0, -1]
-)
-def test_invalid_floor_count(
-    mock_dependencies,
-    num_floors
-):
-    """
-    Verify that a building must contain a positive
-    number of floors.
-    """
-
-    with pytest.raises(
-        ValueError,
-        match="Number of floors must be positive"
-    ):
-        System(
-            num_floors=num_floors,
-            elevators=mock_dependencies["elevators"],
-            scheduler="round_robin_scheduler"
-        )
-
-
 def test_no_elevators(mock_dependencies):
     """
     Verify that System rejects an empty elevator collection.
 
-    At least one elevator must be available to serve
-    passenger requests.
+    The building floor count cannot be derived when
+    no elevators are supplied.
     """
 
     with pytest.raises(
@@ -233,7 +305,6 @@ def test_no_elevators(mock_dependencies):
         match="At least one elevator is required"
     ):
         System(
-            num_floors=20,
             elevators=[],
             scheduler="round_robin_scheduler"
         )
@@ -252,7 +323,6 @@ def test_non_elevator_object(mock_dependencies):
         match="All elevators must be Elevator instances"
     ):
         System(
-            num_floors=20,
             elevators=[object()],
             scheduler="round_robin_scheduler"
         )
@@ -283,10 +353,9 @@ def test_invalid_elevator_id(
 
     with pytest.raises(
         ValueError,
-        match="Elevator IDs must match"
+        match="Elevator IDs must match their list indices"
     ):
         System(
-            num_floors=20,
             elevators=mock_dependencies["elevators"],
             scheduler="round_robin_scheduler"
         )
@@ -297,18 +366,19 @@ def test_mismatched_elevator_floor_count(mock_dependencies):
     Verify that all elevators must operate within
     the same building.
 
-    An elevator configured for 52 floors cannot be
-    supplied to a System configured for 20 floors.
+    Elevator 0 is configured for 20 floors.
+    Elevator 1 is configured for 52 floors.
+
+    The constructor should reject this configuration.
     """
 
     mock_dependencies["elevators"][1].num_floors = 52
 
     with pytest.raises(
         ValueError,
-        match="Elevator floor count does not match"
+        match="All elevators must have the same number of floors"
     ):
         System(
-            num_floors=20,
             elevators=mock_dependencies["elevators"],
             scheduler="round_robin_scheduler"
         )
@@ -329,7 +399,6 @@ def test_invalid_scheduler(mock_dependencies):
         match="Must specify valid scheduler"
     ):
         System(
-            num_floors=20,
             elevators=mock_dependencies["elevators"],
             scheduler="invalid_scheduler"
         )

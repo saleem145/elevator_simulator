@@ -1,4 +1,3 @@
-
 import pandas as pd
 
 from .elevator import Elevator
@@ -25,6 +24,9 @@ class System:
       - Initial floors.
       - Direction-selection heuristics.
       - Floor restrictions (when supported by Elevator).
+
+    All elevators must operate within the same building,
+    although they may serve different subsets of floors.
 
     The scheduler determines which elevator is assigned to
     each incoming passenger request.
@@ -71,21 +73,13 @@ class System:
     # Initialization
     # --------------------------------------------------------
 
-    def __init__(
-        self,
-        num_floors,
-        elevators,
-        scheduler
-    ):
+    def __init__(self, elevators, scheduler):
         """
         Initialize the elevator simulation system.
 
         Args:
-            num_floors:
-                Total number of floors in the building.
-
             elevators:
-                List of already instantiated Elevator objects.
+                Collection of already instantiated Elevator objects.
 
                 Each elevator may have its own capacity,
                 initial floor, and direction heuristic.
@@ -99,24 +93,26 @@ class System:
 
         Raises:
             ValueError:
-                If the number of floors is invalid,
-                no elevators are supplied, elevator IDs
-                are invalid, or the scheduler is unknown.
+                If no elevators are supplied, elevator IDs
+                are invalid, elevators have inconsistent
+                building floor counts, or the scheduler
+                is not recognized.
+
+            TypeError:
+                If any supplied object is not an Elevator.
         """
 
         # ----------------------------------------------------
-        # Validate building configuration
+        # Store and validate elevator collection
         # ----------------------------------------------------
-
-        if num_floors <= 0:
-            raise ValueError(
-                "Number of floors must be positive"
-            )
 
         # Convert the supplied collection to a list.
         #
         # This allows callers to supply tuples or other
         # iterable collections of Elevator objects.
+        #
+        # A shallow copy prevents modifications to the
+        # caller's list from changing System's elevator list.
         self.elevators = list(elevators)
 
         # Require at least one elevator.
@@ -126,14 +122,13 @@ class System:
             )
 
         # ----------------------------------------------------
-        # Validate elevator configuration
+        # Validate elevator objects and identities
         # ----------------------------------------------------
 
-        # The simulation currently uses elevator IDs as
-        # indices into its list of elevator DataFrames.
+        # Elevator IDs must match their positions in the list.
         #
-        # Therefore, require IDs to be consecutive,
-        # starting from zero, and matching list positions.
+        # This ensures that elevator IDs correspond to the
+        # indices of the elevator DataFrames returned by run().
         for i, elevator in enumerate(self.elevators):
 
             if not isinstance(elevator, Elevator):
@@ -146,16 +141,36 @@ class System:
                     "Elevator IDs must match their list indices"
                 )
 
-            # Every elevator must operate in the same building.
-            if elevator.num_floors != num_floors:
+        # ----------------------------------------------------
+        # Derive and validate building configuration
+        # ----------------------------------------------------
+
+        # All elevators operate within the same building.
+        #
+        # Obtain the total number of floors from the first
+        # elevator rather than requiring it as an argument.
+        self.num_floors = self.elevators[0].num_floors
+
+        # Verify that all elevators agree on the total
+        # number of floors in the building.
+        #
+        # Zoned elevators may serve different subsets of
+        # floors, but num_floors must still be identical.
+        for elevator in self.elevators:
+
+            if elevator.num_floors != self.num_floors:
                 raise ValueError(
-                    "Elevator floor count does not match building"
+                    "All elevators must have the same number of floors"
                 )
+
+        # Derive the number of elevators from the supplied list.
+        self.num_elevators = len(self.elevators)
 
         # ----------------------------------------------------
         # Resolve scheduler
         # ----------------------------------------------------
 
+        # Convert the scheduler name to its implementation class.
         scheduler_class = get_scheduler(scheduler)
 
         if scheduler_class is None:
@@ -164,20 +179,11 @@ class System:
             )
 
         # ----------------------------------------------------
-        # Store system configuration
-        # ----------------------------------------------------
-
-        self.num_floors = num_floors
-
-        # Number of elevators is derived from the supplied list.
-        self.num_elevators = len(self.elevators)
-
-        # ----------------------------------------------------
         # Initialize scheduler
         # ----------------------------------------------------
 
-        # The scheduler receives all elevators and can inspect
-        # their current state when assigning passengers.
+        # The scheduler receives the complete elevator list
+        # and can inspect elevator state when assigning requests.
         self.scheduler = scheduler_class(self.elevators)
 
         # ----------------------------------------------------
@@ -615,7 +621,7 @@ class System:
         """
         Return a multi-line description of all elevators.
 
-        Each line contains an elevator's current floor,
+        Each line contains the elevator's current floor,
         direction, and occupancy.
         """
 

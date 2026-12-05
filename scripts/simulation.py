@@ -161,7 +161,6 @@ def main():
     # The scheduler receives the elevator collection
     # and uses it to assign passenger requests.
     system = System(
-        num_floors=args.floors,
         elevators=elevators,
         scheduler=args.scheduler
     )
