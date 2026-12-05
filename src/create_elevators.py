@@ -113,43 +113,37 @@ def create_identical_elevators(
     return elevators
 
 
-
 def create_zoned_elevators(
     zones,
+    initial_floors,
     capacity,
     heuristic
 ):
     """
-    Create a list of elevators with individually specified
-    floor service ranges and initial positions.
+    Create elevators with individually specified service zones
+    and initial positions.
 
-    Each element of zones is a tuple containing:
+    Each zone is a tuple:
 
-        (start_floor, end_floor, initial_floor)
+        (start_floor, end_floor)
 
-    Each tuple defines one elevator.
-
-    All elevators have:
-      - The same passenger capacity.
-      - The same direction-selection heuristic.
-
-    Each elevator may have:
-      - A different range of served floors.
-      - A different initial floor.
+    The corresponding initial position is provided separately
+    through initial_floors.
 
     Floor ranges are inclusive.
 
     Args:
         zones:
-            List of tuples specifying elevator configurations.
+            List of (start_floor, end_floor) tuples.
 
-            Each tuple contains:
-              - start_floor: Lowest served floor.
-              - end_floor: Highest served floor.
-              - initial_floor: Initial elevator position.
+        initial_floors:
+            List of initial elevator positions.
 
-            initial_floor may be None, in which case
-            Elevator initializes it to start_floor.
+            Each element corresponds to the zone at the
+            same index.
+
+            None indicates that the elevator should start
+            at its lowest served floor.
 
         capacity:
             Maximum passenger capacity per elevator.
@@ -162,19 +156,153 @@ def create_zoned_elevators(
 
     Raises:
         ValueError:
-            If zones is empty, capacity is invalid,
-            floor values are invalid, or start_floor
-            exceeds end_floor.
+            If zones is empty, list lengths differ,
+            capacity is invalid, or zone boundaries
+            are invalid.
 
-    Example:
-        zones = [
-            (0, 17, 0),
-            (0, 17, 10),
-            (18, 34, 18),
-            (35, 51, 35)
-        ]
+        ValueError:
+            Propagated from Elevator if an initial floor
+            or heuristic is invalid.
+    """
 
-        Creates four elevators serving different zones.
+    # --------------------------------------------------------
+    # Validate configuration
+    # --------------------------------------------------------
+
+    if not zones:
+        raise ValueError(
+            "At least one elevator zone is required"
+        )
+
+    # Each zone must have a corresponding initial floor.
+    if len(zones) != len(initial_floors):
+        raise ValueError(
+            "Number of zones and initial floors must match"
+        )
+
+    if capacity <= 0:
+        raise ValueError(
+            "Capacity must be positive"
+        )
+
+    # --------------------------------------------------------
+    # Construct elevators
+    # --------------------------------------------------------
+
+    elevators = []
+
+    # Pair each zone with its corresponding initial floor.
+    for i, (zone, initial_floor) in enumerate(
+        zip(zones, initial_floors)
+    ):
+
+        start_floor, end_floor = zone
+
+        # ----------------------------------------------------
+        # Validate zone boundaries
+        # ----------------------------------------------------
+
+        if (
+            type(start_floor) is not int
+            or type(end_floor) is not int
+            or start_floor < 0
+            or end_floor < 0
+        ):
+            raise ValueError(
+                "Invalid zone floor"
+            )
+
+        if start_floor > end_floor:
+            raise ValueError(
+                "Zone start floor exceeds end floor"
+            )
+
+        # ----------------------------------------------------
+        # Determine served floors
+        # ----------------------------------------------------
+
+        # Both endpoints are included.
+        served_floors = range(
+            start_floor,
+            end_floor + 1
+        )
+
+        # ----------------------------------------------------
+        # Construct elevator
+        # ----------------------------------------------------
+
+        # Elevator validates initial_floor.
+        #
+        # If initial_floor is None, Elevator initializes
+        # its position to min(served_floors).
+        elevator = Elevator(
+            elevator_id=i,
+            capacity=capacity,
+            served_floors=served_floors,
+            heuristic=heuristic,
+            initial_floor=initial_floor
+        )
+
+        elevators.append(elevator)
+
+    return elevators
+
+
+def create_express_elevators(
+    stops,
+    initial_floors,
+    capacity,
+    heuristic
+):
+    """
+    Create a list of express elevators with individually
+    specified stopping floors and initial positions.
+
+    Each element of stops is a set containing the floors
+    where the corresponding elevator is permitted to stop.
+
+    Unlike zoned elevators, express elevators may serve
+    noncontiguous floors.
+
+    All elevators have:
+      - The same passenger capacity.
+      - The same direction-selection heuristic.
+
+    Each elevator may have:
+      - A different set of served floors.
+      - A different initial floor.
+
+    Args:
+        stops:
+            List of sets specifying the floors served
+            by each elevator.
+
+        initial_floors:
+            List of initial elevator positions.
+
+            Each element corresponds to the elevator
+            at the same index in stops.
+
+            None indicates that the elevator should start
+            at its lowest served floor.
+
+        capacity:
+            Maximum passenger capacity per elevator.
+
+        heuristic:
+            Name of the direction-selection heuristic.
+
+    Returns:
+        List of instantiated Elevator objects.
+
+    Raises:
+        ValueError:
+            If stops is empty, the number of initial floors
+            does not match the number of stop configurations,
+            or capacity is invalid.
+
+            Elevator also raises ValueError for invalid
+            served floors, initial floors, or heuristic.
     """
 
     # --------------------------------------------------------
@@ -182,9 +310,15 @@ def create_zoned_elevators(
     # --------------------------------------------------------
 
     # Require at least one elevator configuration.
-    if not zones:
+    if not stops:
         raise ValueError(
-            "At least one elevator zone is required"
+            "At least one elevator stop configuration is required"
+        )
+
+    # Each elevator must have a corresponding initial floor.
+    if len(stops) != len(initial_floors):
+        raise ValueError(
+            "Number of stops and initial floors must match"
         )
 
     # Every elevator must have positive capacity.
@@ -199,48 +333,23 @@ def create_zoned_elevators(
 
     elevators = []
 
-    # Each zone tuple corresponds to one elevator.
-    for i, zone in enumerate(zones):
-
-        # Unpack the zone configuration.
-        start_floor, end_floor, initial_floor = zone
-
-        # ----------------------------------------------------
-        # Validate floor range
-        # ----------------------------------------------------
-
-        # Floor numbers must be nonnegative integers.
-        if (
-            type(start_floor) is not int
-            or type(end_floor) is not int
-            or start_floor < 0
-            or end_floor < 0
-        ):
-            raise ValueError(
-                "Invalid zone floor"
-            )
-
-        # The starting floor must not exceed the ending floor.
-        if start_floor > end_floor:
-            raise ValueError(
-                "Zone start floor exceeds end floor"
-            )
+    # Each set of stops corresponds to one elevator.
+    for i, (served_floors, initial_floor) in enumerate(
+        zip(stops, initial_floors)
+    ):
 
         # ----------------------------------------------------
         # Determine served floors
         # ----------------------------------------------------
 
-        # Both endpoints are included in the service range.
+        # Convert the stopping floors to an immutable set.
         #
-        # Example:
-        #   start_floor = 10
-        #   end_floor = 20
+        # This prevents accidental modification of the
+        # elevator's service configuration.
         #
-        # Produces floors 10 through 20 inclusive.
-        served_floors = range(
-            start_floor,
-            end_floor + 1
-        )
+        # Elevator validates that the set is nonempty
+        # and contains valid nonnegative integer floors.
+        served_floors = frozenset(served_floors)
 
         # ----------------------------------------------------
         # Construct elevator
@@ -248,6 +357,9 @@ def create_zoned_elevators(
 
         # Elevator validates initial_floor and defaults
         # to min(served_floors) when it is None.
+        #
+        # Express elevators may pass through unserved
+        # floors without stopping.
         elevator = Elevator(
             elevator_id=i,
             capacity=capacity,
