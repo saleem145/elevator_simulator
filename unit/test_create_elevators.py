@@ -47,7 +47,13 @@ def mock_elevator():
             # Preserve the constructor arguments.
             elevator.id = kwargs["elevator_id"]
             elevator.capacity = kwargs["capacity"]
-            elevator.num_floors = kwargs["num_floors"]
+
+            # Elevator now receives served_floors instead
+            # of num_floors.
+            elevator.served_floors = frozenset(
+                kwargs["served_floors"]
+            )
+
             elevator.heuristic_name = kwargs["heuristic"]
             elevator.current_floor = kwargs["initial_floor"]
 
@@ -75,7 +81,7 @@ def test_create_identical_elevators(mock_elevator):
 
     All elevators should have:
       - Identical capacity.
-      - Identical building floor count.
+      - Identical served floors.
       - Identical heuristic name.
 
     Elevator IDs should be consecutive starting at zero.
@@ -98,7 +104,11 @@ def test_create_identical_elevators(mock_elevator):
 
     # Verify shared configuration.
     assert all(e.capacity == 8 for e in elevators)
-    assert all(e.num_floors == 52 for e in elevators)
+
+    assert all(
+        e.served_floors == frozenset(range(52))
+        for e in elevators
+    )
 
     assert all(
         e.heuristic_name == "nearest_request_heuristic"
@@ -180,13 +190,14 @@ def test_initial_floor_distribution(
     # Verify the expected number of elevators was created.
     assert len(elevators) == num_elevators
 
-    # Verify every constructor received the correct floor.
+    # Verify every constructor received the correct floor
+    # and complete building service area.
     for i, expected_floor in enumerate(expected_floors):
 
         mock_elevator["class"].assert_any_call(
             elevator_id=i,
             capacity=4,
-            num_floors=num_floors,
+            served_floors=range(num_floors),
             heuristic="nearest_request_heuristic",
             initial_floor=expected_floor
         )
@@ -201,8 +212,8 @@ def test_elevator_constructor_arguments(mock_elevator):
     Verify that the factory forwards all arguments
     correctly to each Elevator constructor.
 
-    This ensures that elevator configuration is not
-    accidentally modified by the factory.
+    The factory converts num_floors into served_floors
+    and distributes initial positions evenly.
     """
 
     create_identical_elevators(
@@ -221,21 +232,21 @@ def test_elevator_constructor_arguments(mock_elevator):
         call(
             elevator_id=0,
             capacity=6,
-            num_floors=11,
+            served_floors=range(11),
             heuristic="longest_waiting_passenger_heuristic",
             initial_floor=0
         ),
         call(
             elevator_id=1,
             capacity=6,
-            num_floors=11,
+            served_floors=range(11),
             heuristic="longest_waiting_passenger_heuristic",
             initial_floor=5
         ),
         call(
             elevator_id=2,
             capacity=6,
-            num_floors=11,
+            served_floors=range(11),
             heuristic="longest_waiting_passenger_heuristic",
             initial_floor=10
         ),
@@ -273,10 +284,12 @@ def test_single_elevator(mock_elevator):
     assert elevators[0].id == 0
     assert elevators[0].current_floor == 0
 
+    assert elevators[0].served_floors == frozenset(range(52))
+
     mock_elevator["class"].assert_called_once_with(
         elevator_id=0,
         capacity=8,
-        num_floors=52,
+        served_floors=range(52),
         heuristic="nearest_request_heuristic",
         initial_floor=0
     )

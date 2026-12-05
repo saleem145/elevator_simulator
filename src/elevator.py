@@ -1,5 +1,5 @@
+
 from collections import deque
-from random import randrange
 
 from .passenger_collection import PassengerCollection
 from .direction_heuristics.heuristic import get_heuristic
@@ -11,14 +11,22 @@ class Elevator:
 
     The elevator maintains:
       - Its current floor and direction of travel.
+      - The floors where it is permitted to stop.
       - Passengers waiting to be picked up.
       - Passengers currently travelling inside the elevator.
       - A configurable heuristic for selecting its direction.
 
     Passengers are grouped by travel direction and floor.
 
-    The elevator advances through discrete simulation time steps
-    using the update() method.
+    Each elevator may serve a different collection of floors,
+    allowing the simulation to support:
+      - All-floor elevators.
+      - Zoned elevators.
+      - Express elevators.
+      - Hybrid elevator configurations.
+
+    The elevator advances through discrete simulation time
+    steps using the update() method.
     """
 
     # Elevator travel directions.
@@ -26,11 +34,15 @@ class Elevator:
     UP = 1
     DOWN = -1
 
+    # --------------------------------------------------------
+    # Initialization
+    # --------------------------------------------------------
+
     def __init__(
         self,
         elevator_id,
         capacity,
-        num_floors,
+        served_floors,
         heuristic,
         initial_floor=None
     ):
@@ -38,36 +50,102 @@ class Elevator:
         Initialize an elevator.
 
         Args:
-            elevator_id: Unique identifier for the elevator.
-            capacity: Maximum number of onboard passengers.
-            num_floors: Total number of floors in the building.
-            heuristic: Name of the direction-selection heuristic.
-            initial_floor: Starting floor (zero-based).
+            elevator_id:
+                Unique identifier for the elevator.
+
+            capacity:
+                Maximum number of onboard passengers.
+
+            served_floors:
+                Collection of floors where the elevator
+                is permitted to pick up and drop off passengers.
+
+            heuristic:
+                Name of the direction-selection heuristic.
+
+            initial_floor:
+                Optional starting floor.
+
+                If None, the elevator starts at the
+                lowest floor in served_floors.
+
+                If specified, it must be a served floor.
+
+        Raises:
+            ValueError:
+                If capacity is invalid, served_floors is
+                empty or contains invalid floor numbers,
+                initial_floor is invalid, or the heuristic
+                is unknown.
         """
 
-        # Validate elevator configuration.
+        # ----------------------------------------------------
+        # Validate elevator configuration
+        # ----------------------------------------------------
+
         if capacity <= 0:
-            raise ValueError("Capacity must be positive")
+            raise ValueError(
+                "Capacity must be positive"
+            )
 
-        if num_floors <= 0:
-            raise ValueError("Number of floors must be positive")
+        # Convert served floors to an immutable set.
+        #
+        # This prevents accidental modification of the
+        # elevator's service configuration.
+        served_floors = frozenset(served_floors)
 
-        if initial_floor is not None:
-            if not 0 <= initial_floor < num_floors:
-                raise ValueError("Invalid initial floor")
+        # Require at least one served floor.
+        if not served_floors:
+            raise ValueError(
+                "Elevator must serve at least one floor"
+            )
+
+        # Floors must be nonnegative integers.
+        #
+        # Use type(floor) is int to exclude boolean values,
+        # since bool is a subclass of int in Python.
+        if any(
+            type(floor) is not int or floor < 0
+            for floor in served_floors
+        ):
+            raise ValueError(
+                "Invalid served floor"
+            )
+
+        # If no initial floor is specified, initialize
+        # the elevator at its lowest served floor.
+        if initial_floor is None:
+            initial_floor = min(served_floors)
+
+        # An explicitly specified initial floor must
+        # belong to the elevator's service area.
+        if initial_floor not in served_floors:
+            raise ValueError(
+                "Invalid initial floor"
+            )
+
+        # ----------------------------------------------------
+        # Store elevator configuration
+        # ----------------------------------------------------
 
         self.id = elevator_id
         self.capacity = capacity
-        self.num_floors = num_floors
+        self.served_floors = served_floors
 
-        # All elevators start stationary.
-        if initial_floor is None:
-            self.current_floor = randrange(num_floors)
-        else:
-            self.current_floor = initial_floor
+        # ----------------------------------------------------
+        # Initialize elevator position and direction
+        # ----------------------------------------------------
+
+        self.current_floor = initial_floor
+
+        # All elevators initially start stationary.
         self.direction = self.IDLE
 
-        # Waiting passengers are indexed by their pickup floor.
+        # ----------------------------------------------------
+        # Initialize passenger collections
+        # ----------------------------------------------------
+
+        # Waiting passengers are indexed by pickup floor.
         #
         # Separate collections are maintained for passengers
         # wishing to travel UP and DOWN.
@@ -81,30 +159,67 @@ class Elevator:
         self.travelling_up = PassengerCollection()
         self.travelling_down = PassengerCollection()
 
-        # Resolve the configured heuristic and create an instance
-        # associated with this elevator.
-        #
-        # The heuristic can inspect the elevator's state to
-        # determine its next direction of travel.
+        # ----------------------------------------------------
+        # Initialize direction heuristic
+        # ----------------------------------------------------
+
+        # Resolve the heuristic name to its implementation class.
         heuristic_class = get_heuristic(heuristic)
 
         if heuristic_class is None:
-            raise ValueError("Must specify valid heuristic")
+            raise ValueError(
+                "Must specify valid heuristic"
+            )
 
+        # Each elevator owns its own heuristic instance.
         self.heuristic = heuristic_class(self)
+
+    # --------------------------------------------------------
+    # Floor eligibility
+    # --------------------------------------------------------
+
+    def can_serve(self, passenger):
+        """
+        Determine whether this elevator can transport
+        a passenger directly from source to destination.
+
+        Both the pickup and destination floors must
+        belong to the elevator's served_floors collection.
+
+        Args:
+            passenger:
+                Passenger requesting elevator service.
+
+        Returns:
+            True if both floors are served.
+            False otherwise.
+        """
+
+        return (
+            passenger.source in self.served_floors
+            and passenger.destination in self.served_floors
+        )
 
     # --------------------------------------------------------
     # Passenger counts
     # --------------------------------------------------------
 
-    def waiting_passenger_count(self, floor=None, direction=None):
+    def waiting_passenger_count(
+        self,
+        floor=None,
+        direction=None
+    ):
         """
         Count passengers waiting for this elevator.
 
         Args:
-            floor: Optional pickup floor. None means all floors.
-            direction: Optional travel direction (UP or DOWN).
-                       None or IDLE counts both directions.
+            floor:
+                Optional pickup floor.
+                None means all floors.
+
+            direction:
+                Optional travel direction (UP or DOWN).
+                None or IDLE counts both directions.
 
         Returns:
             Number of waiting passengers matching the filters.
@@ -117,22 +232,31 @@ class Elevator:
             return self.waiting_down.count(floor)
 
         if direction not in (None, self.IDLE):
-            raise ValueError("Invalid direction")
+            raise ValueError(
+                "Invalid direction"
+            )
 
         return (
             self.waiting_up.count(floor)
             + self.waiting_down.count(floor)
         )
 
-    def travelling_passenger_count(self, floor=None, direction=None):
+    def travelling_passenger_count(
+        self,
+        floor=None,
+        direction=None
+    ):
         """
         Count passengers currently onboard.
 
         Args:
-            floor: Optional destination floor.
-                   None means all destination floors.
-            direction: Optional passenger travel direction.
-                       None or IDLE counts both directions.
+            floor:
+                Optional destination floor.
+                None means all destination floors.
+
+            direction:
+                Optional passenger travel direction.
+                None or IDLE counts both directions.
 
         Returns:
             Number of onboard passengers matching the filters.
@@ -145,7 +269,9 @@ class Elevator:
             return self.travelling_down.count(floor)
 
         if direction not in (None, self.IDLE):
-            raise ValueError("Invalid direction")
+            raise ValueError(
+                "Invalid direction"
+            )
 
         return (
             self.travelling_up.count(floor)
@@ -154,8 +280,8 @@ class Elevator:
 
     def available_capacity(self):
         """
-        Return the number of additional passengers that
-        can board the elevator.
+        Return the number of additional passengers
+        that can board the elevator.
         """
 
         return (
@@ -172,28 +298,44 @@ class Elevator:
         Register a passenger assigned to this elevator.
 
         The passenger is placed into the appropriate waiting
-        collection based on their desired direction of travel.
+        collection based on their desired travel direction.
+
+        Both the source and destination must be served
+        by this elevator.
 
         Passengers remain in the waiting collection until
-        they board the elevator.
+        they board.
         """
 
-        if not 0 <= passenger.source < self.num_floors:
-            raise ValueError("Invalid source floor")
+        # Verify that the elevator serves the pickup floor.
+        if passenger.source not in self.served_floors:
+            raise ValueError(
+                "Source floor not served"
+            )
 
-        if not 0 <= passenger.destination < self.num_floors:
-            raise ValueError("Invalid destination floor")
+        # Verify that the elevator serves the destination.
+        if passenger.destination not in self.served_floors:
+            raise ValueError(
+                "Destination floor not served"
+            )
 
+        # Only passengers who have not yet boarded
+        # can be registered as waiting passengers.
         if not passenger.is_waiting:
-            raise ValueError("Passenger is not waiting")
+            raise ValueError(
+                "Passenger is not waiting"
+            )
 
         # Index the passenger by pickup floor and direction.
         if passenger.direction == self.UP:
+
             self.waiting_up.add(
                 passenger.source,
                 passenger
             )
+
         else:
+
             self.waiting_down.add(
                 passenger.source,
                 passenger
@@ -214,12 +356,20 @@ class Elevator:
         the elevator's available capacity.
 
         Args:
-            floor: Current pickup floor.
-            current_time: Current simulation time.
+            floor:
+                Current pickup floor.
+
+            current_time:
+                Current simulation time.
 
         Returns:
             A deque containing the passengers who boarded.
         """
+
+        # Express elevators cannot pick up passengers
+        # at floors outside their service area.
+        if floor not in self.served_floors:
+            return deque()
 
         if self.direction == self.IDLE:
             raise ValueError(
@@ -234,7 +384,7 @@ class Elevator:
             return deque()
 
         # Select the appropriate waiting and travelling
-        # collections based on the elevator's direction.
+        # collections based on elevator direction.
         if self.direction == self.UP:
             waiting = self.waiting_up
             travelling = self.travelling_up
@@ -242,13 +392,13 @@ class Elevator:
             waiting = self.waiting_down
             travelling = self.travelling_down
 
-        # Remove up to 'available' passengers from the
-        # waiting queue at the current floor.
+        # Remove up to 'available' passengers from
+        # the waiting queue at the current floor.
         boarded = waiting.pop_k(floor, available)
 
         for passenger in boarded:
 
-            # Record the boarding time and update passenger state.
+            # Record boarding time and update passenger state.
             passenger.board(current_time)
 
             # Track the passenger by destination floor.
@@ -270,17 +420,28 @@ class Elevator:
 
         Both travelling collections are checked.
 
+        The elevator cannot drop off passengers at floors
+        outside its service area.
+
         Args:
-            floor: Current elevator floor.
-            current_time: Current simulation time.
+            floor:
+                Current elevator floor.
+
+            current_time:
+                Current simulation time.
 
         Returns:
             A deque containing passengers who exited.
         """
 
+        # Express elevators pass through unserved floors
+        # without stopping.
+        if floor not in self.served_floors:
+            return deque()
+
         dropped_off = deque()
 
-        # Remove all passengers whose destination is this floor.
+        # Remove passengers whose destination is this floor.
         dropped_off.extend(
             self.travelling_up.pop_all(floor)
         )
@@ -311,30 +472,46 @@ class Elevator:
             self.UP,
             self.DOWN
         ):
-            raise ValueError("Invalid elevator direction")
+            raise ValueError(
+                "Invalid elevator direction"
+            )
 
         self.direction = direction
 
     def move_one_floor(self):
         """
-        Move the elevator one floor in its current direction.
+        Move the elevator one physical floor in its
+        current direction.
 
-        Movement is constrained by the building boundaries.
+        Movement is constrained by the lowest and
+        highest served floors.
+
+        The elevator may pass through floors that are
+        not included in served_floors.
+
+        For example, an express elevator serving:
+            {0, 35, 36, ..., 51}
+
+        can travel through floors 1-34 without stopping.
 
         Returns:
             True if the elevator moved.
-            False if it was idle or unable to move.
+            False if idle or unable to move.
         """
 
         if self.direction == self.UP:
 
-            if self.current_floor < self.num_floors - 1:
+            # Move upward until reaching the highest
+            # floor in the elevator's service area.
+            if self.current_floor < max(self.served_floors):
                 self.current_floor += 1
                 return True
 
         elif self.direction == self.DOWN:
 
-            if self.current_floor > 0:
+            # Move downward until reaching the lowest
+            # floor in the elevator's service area.
+            if self.current_floor > min(self.served_floors):
                 self.current_floor -= 1
                 return True
 
@@ -358,11 +535,15 @@ class Elevator:
              or if the elevator is idle.
           5. Otherwise, move one floor in the current direction.
 
-        The direction heuristic is consulted only when the
-        elevator has no onboard passengers.
+        The direction heuristic is consulted only when
+        the elevator has no onboard passengers.
+
+        Express elevators may pass through unserved floors
+        without picking up or dropping off passengers.
 
         Args:
-            current_time: Current simulation time.
+            current_time:
+                Current simulation time.
 
         Returns:
             Dictionary containing:
@@ -383,14 +564,15 @@ class Elevator:
             current_time
         )
 
-        # Step 2: Determine direction if the elevator is empty.
+        # Step 2: Determine direction if elevator is empty.
         #
         # While passengers are onboard, the elevator retains
         # its existing direction.
         #
-        # When empty, the configured heuristic determines
-        # whether to move UP, DOWN, or remain IDLE.
+        # When empty, the heuristic determines whether
+        # to move UP, DOWN, or remain IDLE.
         if not self.has_onboard_passengers():
+
             self.set_direction(
                 self.heuristic.compute_direction()
             )
@@ -402,16 +584,21 @@ class Elevator:
         boarded = deque()
 
         if self.direction != self.IDLE:
+
             boarded = self.pickup_passengers(
                 floor,
                 current_time
             )
 
         # Step 4: Remain at the current floor if passengers
-        # boarded or exited, or if the elevator is idle.
+        # boarded or exited, or if elevator is idle.
         #
-        # Boarding and dropoff therefore consume a time step.
-        if dropped_off or boarded or self.direction == self.IDLE:
+        # Boarding and dropoff consume a time step.
+        if (
+            dropped_off
+            or boarded
+            or self.direction == self.IDLE
+        ):
 
             return {
                 "floor": floor,

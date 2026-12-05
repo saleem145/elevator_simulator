@@ -10,36 +10,36 @@ class System:
 
     The system is responsible for:
       - Managing a collection of elevators.
-      - Assigning passenger requests using a configurable scheduler.
-      - Advancing all elevators through discrete time steps.
+      - Determining which elevators can serve a passenger.
+      - Assigning passenger requests using a scheduler.
+      - Advancing elevators through discrete time steps.
       - Tracking elevator states and passenger assignments.
-      - Producing pandas DataFrames containing simulation results.
+      - Producing pandas DataFrames containing results.
 
-    Elevators are constructed outside System and passed into
-    the constructor.
+    Elevators are constructed outside System and passed
+    into the constructor.
 
-    This allows the simulation to support heterogeneous elevators
-    with different:
-      - Passenger capacities.
-      - Initial floors.
-      - Direction-selection heuristics.
-      - Floor restrictions (when supported by Elevator).
+    Each elevator may have different:
+      - Passenger capacity.
+      - Initial floor.
+      - Direction-selection heuristic.
+      - Served floors.
 
-    All elevators must operate within the same building,
-    although they may serve different subsets of floors.
+    System does not maintain its own floor configuration.
 
-    The scheduler determines which elevator is assigned to
-    each incoming passenger request.
+    A passenger journey is currently supported only if
+    at least one elevator can transport the passenger
+    directly from source to destination.
 
-    The simulation is designed to run once per System instance.
+    Transfers between elevators are not supported.
+
+    The simulation is designed to run once per instance.
     """
 
     # --------------------------------------------------------
     # Elevator output columns
     # --------------------------------------------------------
 
-    # Each elevator produces a separate DataFrame containing
-    # its state at every simulation time step.
     ELEVATOR_COLUMNS = [
         "time",
         "floor",
@@ -55,7 +55,6 @@ class System:
     # Passenger output columns
     # --------------------------------------------------------
 
-    # All passengers are included in a single DataFrame.
     PASSENGER_COLUMNS = [
         "passenger_id",
         "elevator_id",
@@ -81,12 +80,9 @@ class System:
             elevators:
                 Collection of already instantiated Elevator objects.
 
-                Each elevator may have its own capacity,
-                initial floor, and direction heuristic.
-
-                Elevator construction is handled separately,
-                for example by create_identical_elevators()
-                in create_elevators.py.
+                Each elevator defines its own capacity,
+                initial floor, direction heuristic,
+                and served floors.
 
             scheduler:
                 Name of the elevator scheduling algorithm.
@@ -94,9 +90,7 @@ class System:
         Raises:
             ValueError:
                 If no elevators are supplied, elevator IDs
-                are invalid, elevators have inconsistent
-                building floor counts, or the scheduler
-                is not recognized.
+                are invalid, or the scheduler is unknown.
 
             TypeError:
                 If any supplied object is not an Elevator.
@@ -106,16 +100,15 @@ class System:
         # Store and validate elevator collection
         # ----------------------------------------------------
 
-        # Convert the supplied collection to a list.
+        # Make a shallow copy of the supplied collection.
         #
-        # This allows callers to supply tuples or other
-        # iterable collections of Elevator objects.
+        # This prevents changes to the caller's list from
+        # changing the list stored by System.
         #
-        # A shallow copy prevents modifications to the
-        # caller's list from changing System's elevator list.
+        # The Elevator objects themselves are not copied.
         self.elevators = list(elevators)
 
-        # Require at least one elevator.
+        # At least one elevator is required.
         if not self.elevators:
             raise ValueError(
                 "At least one elevator is required"
@@ -125,10 +118,11 @@ class System:
         # Validate elevator objects and identities
         # ----------------------------------------------------
 
-        # Elevator IDs must match their positions in the list.
+        # Elevator IDs must correspond to their positions
+        # in the supplied elevator list.
         #
-        # This ensures that elevator IDs correspond to the
-        # indices of the elevator DataFrames returned by run().
+        # This ensures elevator IDs match the indices
+        # of the elevator DataFrames returned by run().
         for i, elevator in enumerate(self.elevators):
 
             if not isinstance(elevator, Elevator):
@@ -141,29 +135,7 @@ class System:
                     "Elevator IDs must match their list indices"
                 )
 
-        # ----------------------------------------------------
-        # Derive and validate building configuration
-        # ----------------------------------------------------
-
-        # All elevators operate within the same building.
-        #
-        # Obtain the total number of floors from the first
-        # elevator rather than requiring it as an argument.
-        self.num_floors = self.elevators[0].num_floors
-
-        # Verify that all elevators agree on the total
-        # number of floors in the building.
-        #
-        # Zoned elevators may serve different subsets of
-        # floors, but num_floors must still be identical.
-        for elevator in self.elevators:
-
-            if elevator.num_floors != self.num_floors:
-                raise ValueError(
-                    "All elevators must have the same number of floors"
-                )
-
-        # Derive the number of elevators from the supplied list.
+        # Derive the number of elevators from the list.
         self.num_elevators = len(self.elevators)
 
         # ----------------------------------------------------
@@ -182,20 +154,79 @@ class System:
         # Initialize scheduler
         # ----------------------------------------------------
 
-        # The scheduler receives the complete elevator list
-        # and can inspect elevator state when assigning requests.
+        # The scheduler receives the complete elevator list.
+        #
+        # Scheduler eligibility filtering will be implemented
+        # separately in a future update.
         self.scheduler = scheduler_class(self.elevators)
 
         # ----------------------------------------------------
         # Initialize simulation state
         # ----------------------------------------------------
 
-        # Simulation clock measured in discrete time steps.
+        # Current discrete simulation time.
         self.current_time = 0
 
-        # Prevent the same System instance from running
-        # more than one simulation.
+        # Prevent repeated execution of the same simulation.
         self.has_run = False
+
+    # --------------------------------------------------------
+    # Elevator eligibility
+    # --------------------------------------------------------
+
+    def can_serve(self, passenger):
+        """
+        Determine whether the system can transport a
+        passenger without requiring an elevator transfer.
+
+        A journey is serviceable if at least one elevator
+        serves both the passenger's source and destination.
+
+        Args:
+            passenger:
+                Passenger requesting transportation.
+
+        Returns:
+            True if at least one elevator can serve the
+            complete journey directly.
+            False otherwise.
+
+        This method stops searching as soon as an
+        eligible elevator is found.
+        """
+
+        return any(
+            elevator.can_serve(passenger)
+            for elevator in self.elevators
+        )
+
+    def eligible_elevators(self, passenger):
+        """
+        Return all elevators capable of transporting
+        a passenger without requiring a transfer.
+
+        An elevator is eligible only if it serves both
+        the passenger's source and destination floors.
+
+        Args:
+            passenger:
+                Passenger requesting transportation.
+
+        Returns:
+            List of eligible Elevator objects.
+
+            Returns an empty list if no elevator can
+            serve the complete journey directly.
+
+        This method does not select an elevator.
+        Selection remains the scheduler's responsibility.
+        """
+
+        return [
+            elevator
+            for elevator in self.elevators
+            if elevator.can_serve(passenger)
+        ]
 
     # --------------------------------------------------------
     # Elevator assignment
@@ -205,11 +236,11 @@ class System:
         """
         Assign a passenger request to an elevator.
 
-        The scheduler selects the elevator according to its
-        assignment algorithm.
+        The scheduler selects the elevator according
+        to its configured scheduling algorithm.
 
-        The passenger is then added to the selected elevator's
-        waiting collection.
+        The passenger is then registered with the
+        selected elevator.
 
         Args:
             passenger:
@@ -217,12 +248,22 @@ class System:
 
         Returns:
             The Elevator object assigned to the passenger.
+
+        Note:
+            The scheduler currently receives only the
+            passenger argument.
+
+            Eligibility filtering will be incorporated
+            into the scheduler interface separately.
         """
 
         # Select an elevator using the configured scheduler.
         elevator = self.scheduler.select_elevator(passenger)
 
         # Register the passenger with the selected elevator.
+        #
+        # Elevator.add_waiting_passenger() validates that
+        # the source and destination are served.
         elevator.add_waiting_passenger(passenger)
 
         return elevator
@@ -246,8 +287,8 @@ class System:
                 Expected simulation time.
 
         Returns:
-            A list of dictionaries, one per elevator,
-            containing the elevator ID and update events.
+            List of dictionaries containing elevator IDs
+            and update events.
 
         Raises:
             ValueError:
@@ -315,7 +356,7 @@ class System:
 
         At each simulation time step:
 
-          1. Activate all requests scheduled for the current time.
+          1. Activate requests scheduled for the current time.
           2. Assign each new passenger to an elevator.
           3. Advance every elevator by one time step.
           4. Record the resulting state of each elevator.
@@ -324,8 +365,8 @@ class System:
           - All requests have been activated.
           - No elevator has waiting or onboard passengers.
 
-        After completion, the collected simulation data is
-        converted into pandas DataFrames.
+        After completion, the collected simulation data
+        is converted into pandas DataFrames.
 
         Args:
             requests:
@@ -339,17 +380,16 @@ class System:
 
               elevator_dfs:
                   List of DataFrames, one per elevator.
-                  Each row represents one simulation time step.
 
               passenger_df:
-                  DataFrame containing all passenger requests,
-                  assignments, and timing information.
+                  DataFrame containing passenger requests,
+                  elevator assignments, and timing information.
 
         Raises:
             ValueError:
                 If the simulation has already started,
                 max_time is invalid, or a passenger
-                request is invalid.
+                request is invalid or cannot be served.
 
             RuntimeError:
                 If the simulation exceeds max_time
@@ -388,7 +428,7 @@ class System:
         # Validate passenger requests
         # ----------------------------------------------------
 
-        # Track passenger IDs locally to detect duplicates.
+        # Track passenger IDs to detect duplicates.
         ids = set()
 
         for passenger in requests:
@@ -405,16 +445,6 @@ class System:
                     "Invalid request time"
                 )
 
-            if not 0 <= passenger.source < self.num_floors:
-                raise ValueError(
-                    "Invalid source floor"
-                )
-
-            if not 0 <= passenger.destination < self.num_floors:
-                raise ValueError(
-                    "Invalid destination floor"
-                )
-
             if passenger.source == passenger.destination:
                 raise ValueError(
                     "Source equals destination"
@@ -425,6 +455,17 @@ class System:
                     "Passenger already boarded"
                 )
 
+            # Verify that at least one elevator can serve
+            # the complete passenger journey directly.
+            #
+            # It also rejects journeys requiring a transfer,
+            # since transfers are not currently supported.
+            if not self.can_serve(passenger):
+                raise ValueError(
+                    "No elevator can serve this passenger "
+                    "without transfer"
+                )
+
         # ----------------------------------------------------
         # Initialize local simulation records
         # ----------------------------------------------------
@@ -432,22 +473,15 @@ class System:
         # Maintain one list of records per elevator.
         #
         # Records are stored as dictionaries during simulation
-        # and converted to DataFrames only after completion.
-        #
-        # This avoids repeatedly modifying pandas DataFrames
-        # inside the simulation loop.
+        # and converted into DataFrames after completion.
         elevator_logs = [
             [] for _ in range(self.num_elevators)
         ]
 
-        # Map each passenger ID to the elevator assigned
-        # by the scheduler.
-        #
-        # This information is used when constructing
-        # the final passenger DataFrame.
+        # Map passenger IDs to their assigned elevator IDs.
         passenger_elevators = {}
 
-        # Index of the next passenger request to activate.
+        # Index of the next request to activate.
         next_request = 0
 
         # Mark the simulation as started.
@@ -457,8 +491,8 @@ class System:
         # Main simulation loop
         # ----------------------------------------------------
 
-        # Continue while unprocessed requests remain or
-        # any elevator still has waiting/onboard passengers.
+        # Continue while unprocessed requests remain
+        # or elevators still have pending work.
         while (
             next_request < len(requests)
             or self.has_pending_work()
@@ -498,8 +532,8 @@ class System:
             # Advance all elevators
             # ------------------------------------------------
 
-            # Save the current time before update(), since
-            # update() increments the system clock.
+            # Save the current time before update(),
+            # since update() increments the system clock.
             current_time = self.current_time
 
             events = self.update(current_time)
@@ -510,19 +544,8 @@ class System:
 
             # Record the state of each elevator after its update.
             #
-            # State fields:
-            #   floor: Current floor after movement.
-            #   direction: Current elevator direction.
-            #   onboard_count: Passengers currently onboard.
-            #   waiting_up_count: Assigned passengers waiting UP.
-            #   waiting_down_count: Assigned passengers waiting DOWN.
-            #
-            # Event fields:
-            #   boarded_count: Passengers boarded this step.
-            #   dropped_off_count: Passengers exited this step.
-            #
-            # Waiting counts include passengers at all floors
-            # assigned to the elevator, not just its current floor.
+            # Waiting counts include passengers assigned
+            # to the elevator at all pickup floors.
             for i, (elevator, event) in enumerate(
                 zip(self.elevators, events)
             ):
@@ -551,8 +574,8 @@ class System:
         # Verify simulation completion
         # ----------------------------------------------------
 
-        # Every accepted passenger must have reached
-        # their destination.
+        # Every accepted passenger must have completed
+        # their journey.
         if not all(p.is_completed for p in requests): # pragma: no cover
             raise RuntimeError(
                 "Simulation ended with incomplete passengers"
@@ -562,8 +585,6 @@ class System:
         # Construct elevator DataFrames
         # ----------------------------------------------------
 
-        # Convert each elevator's list of records into
-        # a separate pandas DataFrame.
         elevator_dfs = [
             pd.DataFrame(
                 log,
@@ -576,14 +597,6 @@ class System:
         # Construct passenger DataFrame
         # ----------------------------------------------------
 
-        # Each passenger contributes one record containing:
-        #   - Original request information.
-        #   - Assigned elevator ID.
-        #   - Pickup and dropoff timestamps.
-        #   - Waiting, travel, and total times.
-        #
-        # Timing values are obtained from the Passenger
-        # properties after the simulation has completed.
         passenger_records = []
 
         for passenger in requests:
@@ -607,10 +620,10 @@ class System:
             columns=self.PASSENGER_COLUMNS
         )
 
-        # Return simulation results to the calling script.
+        # Return results to the calling script.
         #
-        # CSV writing, statistics, and visualization are
-        # handled outside System.
+        # CSV writing, statistics, and visualization
+        # remain outside System.
         return elevator_dfs, passenger_df
 
     # --------------------------------------------------------

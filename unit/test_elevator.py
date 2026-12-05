@@ -1,4 +1,4 @@
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
@@ -15,18 +15,18 @@ def elevator():
     """
     Create a fresh elevator for each test.
 
-    Explicitly initialize the elevator at floor zero
-    so that tests remain deterministic despite the
-    new random initial-floor default.
+    The elevator serves floors 0 through 19 and starts
+    at floor zero.
 
-    Replace the direction heuristic with a mock so
-    elevator behavior can be tested independently.
+    Replace its direction heuristic with a mock so that
+    elevator behavior can be tested independently of
+    the direction-selection algorithm.
     """
 
     elevator = Elevator(
         elevator_id=0,
         capacity=4,
-        num_floors=20,
+        served_floors=range(20),
         heuristic="nearest_request_heuristic",
         initial_floor=0
     )
@@ -66,7 +66,7 @@ def test_initialization(elevator):
 
     assert elevator.id == 0
     assert elevator.capacity == 4
-    assert elevator.num_floors == 20
+    assert elevator.served_floors == frozenset(range(20))
 
     assert elevator.current_floor == 0
     assert elevator.direction == Elevator.IDLE
@@ -86,7 +86,7 @@ def test_custom_initial_floor():
     elevator = Elevator(
         elevator_id=1,
         capacity=4,
-        num_floors=20,
+        served_floors=range(20),
         heuristic="nearest_request_heuristic",
         initial_floor=10
     )
@@ -96,35 +96,38 @@ def test_custom_initial_floor():
 
 
 @pytest.mark.parametrize(
-    "capacity,num_floors,initial_floor",
+    "capacity,served_floors,initial_floor,error",
     [
-        (0, 20, 0),
-        (-1, 20, 0),
-        (4, 0, 0),
-        (4, -1, 0),
-        (4, 20, -1),
-        (4, 20, 20),
+        (0, range(20), 0, "Capacity must be positive"),
+        (-1, range(20), 0, "Capacity must be positive"),
+        (4, [], None, "Elevator must serve at least one floor"),
+        (4, [-1, 0, 1], None, "Invalid served floor"),
+        (4, [0, 1.5, 2], None, "Invalid served floor"),
+        (4, [False, 1, 2], None, "Invalid served floor"),
+        (4, range(20), -1, "Invalid initial floor"),
+        (4, range(20), 20, "Invalid initial floor"),
+        (4, {0, 5, 10}, 7, "Invalid initial floor"),
     ]
 )
 def test_invalid_initialization(
-    capacity,
-    num_floors,
-    initial_floor
+    capacity, served_floors, initial_floor, error
 ):
     """
-    Verify that invalid elevator configurations
-    raise ValueError.
+    Verify that invalid elevator configurations raise
+    ValueError with the expected error message.
 
-    Invalid cases include nonpositive capacity,
-    nonpositive floor count, and starting floors
-    outside the building.
+    Tests:
+      - Zero and negative capacity.
+      - Empty served-floor collections.
+      - Negative, fractional, and boolean floor values.
+      - Initial floors outside the service area.
     """
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=error):
         Elevator(
             elevator_id=0,
             capacity=capacity,
-            num_floors=num_floors,
+            served_floors=served_floors,
             heuristic="nearest_request_heuristic",
             initial_floor=initial_floor
         )
@@ -134,9 +137,6 @@ def test_invalid_heuristic():
     """
     Verify that an unknown direction heuristic is
     rejected during initialization.
-
-    Explicitly specifying floor zero avoids
-    unnecessary random initialization.
     """
 
     with pytest.raises(
@@ -146,7 +146,7 @@ def test_invalid_heuristic():
         Elevator(
             elevator_id=0,
             capacity=4,
-            num_floors=20,
+            served_floors=range(20),
             heuristic="invalid_heuristic",
             initial_floor=0
         )
@@ -226,14 +226,14 @@ def test_multiple_waiting_passengers(elevator):
 def test_invalid_source_floor(elevator):
     """
     Verify that passengers requesting pickup outside
-    the building cannot be assigned.
+    the elevator's service area cannot be assigned.
     """
 
     passenger = Passenger("P1", 20, 5, 0)
 
     with pytest.raises(
         ValueError,
-        match="Invalid source floor"
+        match="Source floor not served"
     ):
         elevator.add_waiting_passenger(passenger)
 
@@ -241,14 +241,14 @@ def test_invalid_source_floor(elevator):
 def test_invalid_destination_floor(elevator):
     """
     Verify that passengers with destinations outside
-    the building cannot be assigned.
+    the elevator's service area cannot be assigned.
     """
 
     passenger = Passenger("P1", 0, 20, 0)
 
     with pytest.raises(
         ValueError,
-        match="Invalid destination floor"
+        match="Destination floor not served"
     ):
         elevator.add_waiting_passenger(passenger)
 
@@ -436,7 +436,7 @@ def test_move_idle(elevator):
 def test_upper_boundary(elevator):
     """
     Verify that an elevator cannot move above
-    the highest floor.
+    its highest served floor.
     """
 
     elevator.current_floor = 19
@@ -449,7 +449,7 @@ def test_upper_boundary(elevator):
 def test_lower_boundary(elevator):
     """
     Verify that an elevator cannot move below
-    the lowest floor.
+    its lowest served floor.
     """
 
     elevator.current_floor = 0
@@ -948,129 +948,269 @@ def test_string_representation_with_passengers(
 
 
 # --------------------------------------------------------
-# Random initial floor
+# Default initial floor and service-area behavior
 # --------------------------------------------------------
 
-@pytest.mark.parametrize("random_floor", [0, 7, 19])
-def test_random_initial_floor(random_floor):
+def test_default_initial_floor():
     """
-    Verify that omitting initial_floor causes the
-    elevator to select a random starting floor.
-
-    Mock randrange() to make the test deterministic.
-
-    Test the lowest, middle, and highest valid floors.
+    Verify that an elevator starts at the minimum
+    served floor when initial_floor is omitted.
     """
 
-    with patch(
-        "src.elevator.randrange",
-        return_value=random_floor
-    ) as mock_random:
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={5, 10, 15},
+        heuristic="nearest_request_heuristic"
+    )
 
-        elevator = Elevator(
-            elevator_id=0,
-            capacity=4,
-            num_floors=20,
-            heuristic="nearest_request_heuristic"
-        )
-
-    # Verify that the random generator receives the
-    # total number of floors as its upper bound.
-    mock_random.assert_called_once_with(20)
-
-    assert elevator.current_floor == random_floor
+    assert elevator.current_floor == 5
     assert elevator.direction == Elevator.IDLE
 
 
-def test_explicit_initial_floor_does_not_use_random():
+def test_explicit_initial_floor():
     """
-    Verify that explicitly specifying floor zero
-    does not invoke the random number generator.
-
-    This distinguishes initial_floor=0 from None.
+    Verify that an explicitly specified initial floor
+    overrides the default minimum served floor.
     """
 
-    with patch("src.elevator.randrange") as mock_random:
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={0, 10, 19},
+        heuristic="nearest_request_heuristic",
+        initial_floor=10
+    )
 
-        elevator = Elevator(
-            elevator_id=0,
-            capacity=4,
-            num_floors=20,
-            heuristic="nearest_request_heuristic",
-            initial_floor=0
+    assert elevator.current_floor == 10
+
+
+def test_single_served_floor():
+    """
+    Verify that an elevator serving only one floor
+    starts there and cannot move in either direction.
+    """
+
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={7},
+        heuristic="nearest_request_heuristic"
+    )
+
+    assert elevator.current_floor == 7
+
+    elevator.set_direction(Elevator.UP)
+    assert not elevator.move_one_floor()
+
+    elevator.set_direction(Elevator.DOWN)
+    assert not elevator.move_one_floor()
+
+
+def test_served_floors_are_immutable():
+    """
+    Verify that the elevator retains an immutable
+    copy of its service area.
+
+    Changes to the original input set must not
+    modify the elevator's served floors.
+    """
+
+    floors = {0, 5, 10}
+
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors=floors,
+        heuristic="nearest_request_heuristic"
+    )
+
+    floors.add(20)
+
+    assert elevator.served_floors == frozenset({0, 5, 10})
+    assert isinstance(elevator.served_floors, frozenset)
+
+
+# --------------------------------------------------------
+# Service eligibility
+# --------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "source,destination,expected",
+    [
+        (0, 10, True),
+        (10, 0, True),
+        (0, 5, False),
+        (5, 10, False),
+        (5, 6, False),
+    ]
+)
+def test_can_serve(source, destination, expected):
+    """
+    Verify that an elevator can serve a passenger only
+    when both the source and destination are served floors.
+
+    The elevator serves floors 0, 10, and 20.
+    """
+
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={0, 10, 20},
+        heuristic="nearest_request_heuristic"
+    )
+
+    passenger = Passenger("P1", source, destination, 0)
+
+    assert elevator.can_serve(passenger) is expected
+
+
+# --------------------------------------------------------
+# Express elevator movement
+# --------------------------------------------------------
+
+def test_express_passes_through_unserved_floors():
+    """
+    Verify that an express elevator can travel through
+    floors that are not part of its service area.
+
+    The elevator serves floors 0, 10, and 20 but must
+    physically pass through floors 1 through 9.
+    """
+
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={0, 10, 20},
+        heuristic="nearest_request_heuristic"
+    )
+
+    elevator.set_direction(Elevator.UP)
+
+    for floor in range(1, 11):
+        assert elevator.move_one_floor()
+        assert elevator.current_floor == floor
+
+
+def test_express_cannot_pickup_at_unserved_floor():
+    """
+    Verify that an express elevator cannot pick up
+    passengers at floors it does not serve.
+    """
+
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={0, 10, 20},
+        heuristic="nearest_request_heuristic"
+    )
+
+    elevator.set_direction(Elevator.UP)
+
+    assert not elevator.pickup_passengers(5, 0)
+    assert elevator.waiting_passenger_count() == 0
+
+
+def test_express_cannot_dropoff_at_unserved_floor():
+    """
+    Verify that an express elevator cannot drop off
+    passengers at unserved floors.
+
+    A passenger travelling from floor 0 to floor 10
+    must remain onboard while passing floor 5.
+    """
+
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={0, 10, 20},
+        heuristic="nearest_request_heuristic"
+    )
+
+    passenger = Passenger("P1", 0, 10, 0)
+
+    elevator.add_waiting_passenger(passenger)
+    elevator.set_direction(Elevator.UP)
+    elevator.pickup_passengers(0, 0)
+
+    assert not elevator.dropoff_passengers(5, 5)
+    assert passenger.is_onboard
+
+    assert list(
+        elevator.dropoff_passengers(10, 10)
+    ) == [passenger]
+
+    assert passenger.is_completed
+
+
+def test_express_rejects_unserved_pickup_and_destination():
+    """
+    Verify that passengers can only be assigned
+    when both endpoints are served.
+
+    The elevator serves floors 0, 10, and 20.
+    """
+
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={0, 10, 20},
+        heuristic="nearest_request_heuristic"
+    )
+
+    # Pickup floor 5 is not served.
+    with pytest.raises(
+        ValueError,
+        match="Source floor not served"
+    ):
+        elevator.add_waiting_passenger(
+            Passenger("P1", 5, 10, 0)
         )
 
-    mock_random.assert_not_called()
-
-    assert elevator.current_floor == 0
-
-
-def test_explicit_top_floor_does_not_use_random():
-    """
-    Verify that the highest valid starting floor
-    is accepted without randomization.
-    """
-
-    with patch("src.elevator.randrange") as mock_random:
-
-        elevator = Elevator(
-            elevator_id=0,
-            capacity=4,
-            num_floors=20,
-            heuristic="nearest_request_heuristic",
-            initial_floor=19
+    # Destination floor 5 is not served.
+    with pytest.raises(
+        ValueError,
+        match="Destination floor not served"
+    ):
+        elevator.add_waiting_passenger(
+            Passenger("P2", 0, 5, 0)
         )
 
-    mock_random.assert_not_called()
 
-    assert elevator.current_floor == 19
+# --------------------------------------------------------
+# Zoned elevator movement boundaries
+# --------------------------------------------------------
 
-
-def test_random_initial_floor_with_one_floor():
+def test_zoned_movement_boundaries():
     """
-    Verify that random initialization works in
-    a building containing only one floor.
+    Verify that an elevator cannot move outside
+    the range defined by its minimum and maximum
+    served floors.
 
-    The only possible starting floor is zero.
-    """
-
-    with patch(
-        "src.elevator.randrange",
-        return_value=0
-    ) as mock_random:
-
-        elevator = Elevator(
-            elevator_id=0,
-            capacity=4,
-            num_floors=1,
-            heuristic="nearest_request_heuristic"
-        )
-
-    mock_random.assert_called_once_with(1)
-
-    assert elevator.current_floor == 0
-
-
-def test_invalid_configuration_does_not_call_random():
-    """
-    Verify that configuration validation happens
-    before random initial-floor selection.
-
-    Invalid capacity must raise ValueError without
-    invoking the random generator.
+    The elevator serves floors 10, 15, and 20.
     """
 
-    with patch("src.elevator.randrange") as mock_random:
+    elevator = Elevator(
+        elevator_id=0,
+        capacity=4,
+        served_floors={10, 15, 20},
+        heuristic="nearest_request_heuristic"
+    )
 
-        with pytest.raises(
-            ValueError,
-            match="Capacity must be positive"
-        ):
-            Elevator(
-                elevator_id=0,
-                capacity=0,
-                num_floors=20,
-                heuristic="nearest_request_heuristic"
-            )
+    # Default initial position is the minimum served floor.
+    assert elevator.current_floor == 10
 
-    mock_random.assert_not_called()
+    # Cannot move below floor 10.
+    elevator.set_direction(Elevator.DOWN)
+    assert not elevator.move_one_floor()
+
+    # Move upward from floor 10 to floor 20.
+    elevator.set_direction(Elevator.UP)
+
+    for _ in range(10):
+        assert elevator.move_one_floor()
+
+    assert elevator.current_floor == 20
+
+    # Cannot move above floor 20.
+    assert not elevator.move_one_floor()
