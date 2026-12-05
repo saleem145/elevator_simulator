@@ -1,3 +1,4 @@
+from abc import ABC
 from unittest.mock import Mock
 
 import pytest
@@ -7,6 +8,12 @@ from src.schedulers.base_scheduler import BaseScheduler
 from src.schedulers.round_robin_scheduler import RoundRobinScheduler
 from src.schedulers.estimated_wait_time_scheduler import (
     EstimatedWaitTimeScheduler
+)
+from src.schedulers.estimated_travel_time_scheduler import (
+    EstimatedTravelTimeScheduler
+)
+from src.schedulers.estimated_total_time_scheduler import (
+    EstimatedTotalTimeScheduler
 )
 from src.schedulers.least_recently_assigned_scheduler import (
     LeastRecentlyAssignedScheduler
@@ -23,11 +30,11 @@ from src.schedulers.least_recently_assigned_scheduler import (
 #   - The string identifying the scheduling algorithm.
 #   - The corresponding scheduler implementation class.
 #
-# Using a shared list allows us to run the same tests
+# Using a shared list allows the same tests to run
 # against every registered scheduler.
 #
-# When additional schedulers are implemented, add their
-# names and classes here.
+# When additional schedulers are implemented, add
+# their names and classes here.
 
 REGISTERED_SCHEDULERS = [
     (
@@ -37,6 +44,14 @@ REGISTERED_SCHEDULERS = [
     (
         "estimated_wait_time_scheduler",
         EstimatedWaitTimeScheduler
+    ),
+    (
+        "estimated_travel_time_scheduler",
+        EstimatedTravelTimeScheduler
+    ),
+    (
+        "estimated_total_time_scheduler",
+        EstimatedTotalTimeScheduler
     ),
     (
         "least_recently_assigned_scheduler",
@@ -54,16 +69,18 @@ def mock_system():
     """
     Create a mocked System containing three elevators.
 
-    The scheduler constructors now receive a System
-    instance rather than a list of elevators.
+    All scheduler constructors receive a System instance
+    rather than a list of elevators.
 
     Actual Elevator objects are unnecessary because
-    the scheduler constructors only need to retain
-    the System reference.
+    these tests focus on registry lookup and scheduler
+    initialization.
 
-    LeastRecentlyAssignedScheduler additionally
-    inspects system.elevators to initialize its
-    assignment history.
+    LeastRecentlyAssignedScheduler additionally inspects
+    system.elevators to initialize its assignment history.
+
+    The other schedulers retain the System reference
+    through BaseScheduler.
     """
 
     system = Mock()
@@ -72,12 +89,17 @@ def mock_system():
     elevators = []
 
     for i in range(3):
+
         elevator = Mock()
         elevator.id = i
+
         elevators.append(elevator)
 
-    # Store the elevator collection on the mock System.
+    # Store the elevator collection on System.
     system.elevators = elevators
+
+    # By default, all elevators are eligible.
+    system.eligible_elevators.return_value = elevators
 
     return system
 
@@ -90,26 +112,27 @@ def mock_system():
     "scheduler_name,expected_class",
     REGISTERED_SCHEDULERS
 )
-def test_get_valid_scheduler(scheduler_name, expected_class):
+def test_get_valid_scheduler(
+    scheduler_name,
+    expected_class
+):
     """
     Verify that get_scheduler() returns the correct class
     for every registered scheduler name.
 
-    The registry should return the class itself rather
+    The registry must return the class itself rather
     than constructing a scheduler instance.
 
-    Also verify that the returned class inherits from
+    Also verify that every scheduler inherits from
     the abstract BaseScheduler interface.
     """
 
     scheduler_class = get_scheduler(scheduler_name)
 
-    # Verify that the registry returns the exact
-    # expected scheduler implementation.
+    # Verify exact registry mapping.
     assert scheduler_class is expected_class
 
-    # Verify that the scheduler implements the
-    # abstract scheduler interface.
+    # Verify inheritance from BaseScheduler.
     assert issubclass(
         scheduler_class,
         BaseScheduler
@@ -127,9 +150,13 @@ def test_get_valid_scheduler(scheduler_name, expected_class):
         "nearest_elevator_scheduler",
         "round_robin",
         "estimated_wait_time",
+        "estimated_travel_time",
+        "estimated_total_time",
         "least_recently_assigned",
         "RoundRobinScheduler",
         "EstimatedWaitTimeScheduler",
+        "EstimatedTravelTimeScheduler",
+        "EstimatedTotalTimeScheduler",
         "LeastRecentlyAssignedScheduler",
         "",
         None,
@@ -145,7 +172,7 @@ def test_get_invalid_scheduler(scheduler_name):
     defined in REGISTERED_SCHEDULERS.
 
     Unsupported names, class names, empty strings,
-    and non-string values should return None.
+    and non-string values must return None.
     """
 
     scheduler_class = get_scheduler(scheduler_name)
@@ -174,6 +201,20 @@ def test_get_invalid_scheduler(scheduler_name):
         " estimated_wait_time_scheduler",
         "estimated-wait-time-scheduler",
 
+        # Invalid estimated-travel-time names.
+        "ESTIMATED_TRAVEL_TIME_SCHEDULER",
+        "Estimated_Travel_Time_Scheduler",
+        "estimated_travel_time_scheduler ",
+        " estimated_travel_time_scheduler",
+        "estimated-travel-time-scheduler",
+
+        # Invalid estimated-total-time names.
+        "ESTIMATED_TOTAL_TIME_SCHEDULER",
+        "Estimated_Total_Time_Scheduler",
+        "estimated_total_time_scheduler ",
+        " estimated_total_time_scheduler",
+        "estimated-total-time-scheduler",
+
         # Invalid least-recently-assigned names.
         "LEAST_RECENTLY_ASSIGNED_SCHEDULER",
         "Least_Recently_Assigned_Scheduler",
@@ -191,8 +232,8 @@ def test_scheduler_name_is_exact(scheduler_name):
       - Leading or trailing whitespace.
       - Underscores versus hyphens.
 
-    This test documents the current behavior
-    for all registered scheduling algorithms.
+    This test documents the current behavior for
+    all five registered scheduling algorithms.
     """
 
     assert get_scheduler(scheduler_name) is None
@@ -223,7 +264,7 @@ def test_get_scheduler_returns_class(
     # The returned object must be a Python class.
     assert isinstance(scheduler_class, type)
 
-    # Verify that it is exactly the expected class.
+    # Verify exact class identity.
     assert scheduler_class is expected_class
 
 
@@ -241,20 +282,20 @@ def test_returned_scheduler_can_be_instantiated(
     expected_class
 ):
     """
-    Verify that each registered scheduler can be
+    Verify that every registered scheduler can be
     instantiated with a System instance.
 
-    The scheduler should retain the original System
+    The scheduler must retain the original System
     reference rather than the elevator collection.
 
     Scheduling behavior is tested separately in
-    the corresponding scheduler unit tests.
+    each scheduler's dedicated unit test file.
     """
 
-    # Retrieve the scheduler class from the registry.
+    # Retrieve scheduler class from registry.
     scheduler_class = get_scheduler(scheduler_name)
 
-    # Construct the scheduler with System.
+    # Construct scheduler with System.
     scheduler = scheduler_class(mock_system)
 
     # Verify the correct implementation was constructed.
@@ -263,8 +304,15 @@ def test_returned_scheduler_can_be_instantiated(
         expected_class
     )
 
-    # Verify that the original System reference is stored.
+    # Verify the original System reference is retained.
     assert scheduler.system is mock_system
+
+    # Verify that the constructed scheduler implements
+    # the abstract scheduler interface.
+    assert isinstance(
+        scheduler,
+        BaseScheduler
+    )
 
 
 # --------------------------------------------------------
@@ -279,13 +327,14 @@ def test_round_robin_initial_index(mock_system):
     This behavior is specific to round-robin scheduling.
     """
 
-    scheduler_class = get_scheduler("round_robin_scheduler")
+    scheduler_class = get_scheduler(
+        "round_robin_scheduler"
+    )
 
     scheduler = scheduler_class(mock_system)
 
     assert scheduler.next_elevator == 0
 
-    # Verify that the scheduler retains System.
     assert scheduler.system is mock_system
 
 
@@ -298,9 +347,8 @@ def test_least_recently_assigned_initial_counter(mock_system):
     Verify that LeastRecentlyAssignedScheduler initializes
     its assignment counter to zero.
 
-    The counter is incremented after each passenger
-    assignment, allowing assignments occurring during
-    the same simulation time step to be distinguished.
+    The counter distinguishes assignments occurring
+    during the same simulation time step.
     """
 
     scheduler_class = get_scheduler(
@@ -320,7 +368,7 @@ def test_least_recently_assigned_initial_history(mock_system):
     A value of -1 indicates that the elevator has
     never received a passenger assignment.
 
-    The dictionary is indexed by elevator ID.
+    Assignment history is indexed by elevator ID.
     """
 
     scheduler_class = get_scheduler(
@@ -335,14 +383,13 @@ def test_least_recently_assigned_initial_history(mock_system):
         2: -1
     }
 
-    # Verify that the scheduler retains System.
     assert scheduler.system is mock_system
 
 
 def test_least_recently_assigned_single_elevator():
     """
     Verify that assignment history is initialized
-    correctly when System contains only one elevator.
+    correctly for a single-elevator System.
     """
 
     system = Mock()
@@ -356,6 +403,127 @@ def test_least_recently_assigned_single_elevator():
 
     assert scheduler.assignment_count == 0
     assert scheduler.last_assigned == {0: -1}
+
+
+# --------------------------------------------------------
+# Estimated-total-time inheritance
+# --------------------------------------------------------
+
+def test_total_time_scheduler_inheritance():
+    """
+    Verify that EstimatedTotalTimeScheduler inherits
+    from both estimation schedulers.
+
+    This allows it to reuse:
+      - estimate_wait_time()
+      - estimate_travel_time()
+
+    Both parent classes ultimately inherit BaseScheduler.
+    """
+
+    assert issubclass(
+        EstimatedTotalTimeScheduler,
+        EstimatedWaitTimeScheduler
+    )
+
+    assert issubclass(
+        EstimatedTotalTimeScheduler,
+        EstimatedTravelTimeScheduler
+    )
+
+    assert issubclass(
+        EstimatedTotalTimeScheduler,
+        BaseScheduler
+    )
+
+
+def test_total_time_scheduler_method_resolution_order():
+    """
+    Verify the method resolution order used by
+    EstimatedTotalTimeScheduler.
+
+    Python searches for methods in this order:
+
+      1. EstimatedTotalTimeScheduler
+      2. EstimatedWaitTimeScheduler
+      3. EstimatedTravelTimeScheduler
+      4. BaseScheduler
+      5. ABC
+      6. object
+
+    BaseScheduler inherits from ABC, which introduces
+    an additional class into the method resolution order.
+
+    This ensures that:
+      - Waiting-time estimation comes from
+        EstimatedWaitTimeScheduler.
+      - Travel-time estimation comes from
+        EstimatedTravelTimeScheduler.
+      - Both parent classes share BaseScheduler.
+    """
+
+    assert EstimatedTotalTimeScheduler.__mro__ == (
+        EstimatedTotalTimeScheduler,
+        EstimatedWaitTimeScheduler,
+        EstimatedTravelTimeScheduler,
+        BaseScheduler,
+        ABC,
+        object
+    )
+
+
+def test_total_time_scheduler_inherited_methods(mock_system):
+    """
+    Verify that EstimatedTotalTimeScheduler inherits
+    the correct estimation methods.
+
+    Waiting-time estimation comes from
+    EstimatedWaitTimeScheduler.
+
+    Travel-time estimation comes from
+    EstimatedTravelTimeScheduler.
+
+    The total-time scheduler implements its own
+    estimate_total_time() and select_elevator().
+    """
+
+    scheduler = EstimatedTotalTimeScheduler(mock_system)
+
+    # Waiting-time estimation.
+    assert (
+        scheduler.estimate_wait_time.__func__
+        is EstimatedWaitTimeScheduler.estimate_wait_time
+    )
+
+    # Sweep endpoint estimation.
+    assert (
+        scheduler.get_sweep_endpoint.__func__
+        is EstimatedWaitTimeScheduler.get_sweep_endpoint
+    )
+
+    # Travel-time estimation.
+    assert (
+        scheduler.estimate_travel_time.__func__
+        is EstimatedTravelTimeScheduler.estimate_travel_time
+    )
+
+    # Intermediate-stop estimation.
+    assert (
+        scheduler.estimate_stops.__func__
+        is EstimatedTravelTimeScheduler.estimate_stops
+    )
+
+    # Total-time estimation belongs to the new scheduler.
+    assert (
+        scheduler.estimate_total_time.__func__
+        is EstimatedTotalTimeScheduler.estimate_total_time
+    )
+
+    # Elevator selection belongs to the new scheduler.
+    assert (
+        scheduler.select_elevator.__func__
+        is EstimatedTotalTimeScheduler.select_elevator
+    )
 
 
 # --------------------------------------------------------
@@ -374,7 +542,7 @@ def test_repeated_scheduler_lookup(
     Verify that repeated lookups return the same
     scheduler class object.
 
-    The registry should not construct a new class
+    The registry must not construct a new class
     or scheduler instance for each lookup.
     """
 
@@ -400,7 +568,8 @@ def test_get_scheduler_does_not_create_instance(
 ):
     """
     Verify that get_scheduler() only returns the
-    registered class without invoking its constructor.
+    registered scheduler class without invoking
+    its constructor.
 
     Temporarily replace the scheduler constructor
     with a function that raises an exception if called.
@@ -408,7 +577,7 @@ def test_get_scheduler_does_not_create_instance(
     A successful lookup demonstrates that the registry
     does not instantiate the scheduler.
 
-    This test applies to all three registered schedulers.
+    This test applies to all five registered schedulers.
     """
 
     def fail_if_called(self, system):
@@ -423,7 +592,7 @@ def test_get_scheduler_does_not_create_instance(
         fail_if_called
     )
 
-    # Retrieving the class must not invoke __init__().
+    # Registry lookup must not invoke __init__().
     scheduler_class = get_scheduler(scheduler_name)
 
     assert scheduler_class is expected_class
