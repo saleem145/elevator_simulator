@@ -1,9 +1,10 @@
 from .base_scheduler import BaseScheduler
 
+
 class EstimatedWaitTimeScheduler(BaseScheduler):
     """
-    Assign passengers to the elevator with the smallest
-    estimated pickup waiting time.
+    Assign passengers to the eligible elevator with the
+    smallest estimated pickup waiting time.
 
     The scheduler considers:
       - Current elevator floor.
@@ -11,7 +12,14 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
       - Passenger pickup floor and direction.
       - Existing onboard destinations.
       - Existing assigned pickup floors.
-      - Available elevator capacity.
+      - Available elevator capacity (not yet explicitly
+        incorporated into the waiting-time estimate).
+
+    Only elevators capable of serving both the passenger's
+    source and destination floors are considered.
+
+    The System class determines elevator eligibility
+    through its eligible_elevators() method.
 
     Estimates assume one simulation step per floor.
 
@@ -19,15 +27,28 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
     every intermediate stop or future passenger request.
     """
 
-    def __init__(self, elevators):
+    # --------------------------------------------------------
+    # Initialization
+    # --------------------------------------------------------
+
+    def __init__(self, system):
         """
-        Initialize the scheduler with the elevator collection.
+        Initialize the scheduler with the System instance.
 
         Args:
-            elevators: List of Elevator objects.
+            system:
+                System instance managing the elevators.
+
+        The scheduler retains a reference to System,
+        allowing it to:
+          - Retrieve eligible elevators.
+          - Inspect elevator positions and directions.
+          - Estimate pickup waiting times.
+
+        The scheduler does not modify System directly.
         """
 
-        super().__init__(elevators)
+        super().__init__(system)
 
     # --------------------------------------------------------
     # Determine the end of an elevator's current sweep
@@ -44,13 +65,25 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
         For a downward-moving elevator, this is the
         lowest relevant pickup or destination floor.
 
+        Args:
+            elevator:
+                Elevator whose current sweep is evaluated.
+
         Returns:
             Estimated endpoint of the current sweep.
+
+        If no requests exist ahead, the current floor
+        is returned.
         """
 
+        # Current elevator position.
         floor = elevator.current_floor
 
-        # Collect pickup floors and onboard destinations.
+        # Collect all floors associated with:
+        #   - Waiting upward passengers.
+        #   - Waiting downward passengers.
+        #   - Onboard upward passengers.
+        #   - Onboard downward passengers.
         floors = (
             elevator.waiting_up.floors()
             + elevator.waiting_down.floors()
@@ -58,14 +91,43 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
             + elevator.travelling_down.floors()
         )
 
+        # ----------------------------------------------------
+        # Elevator moving UP
+        # ----------------------------------------------------
+
         if elevator.direction == elevator.UP:
-            ahead = [f for f in floors if f > floor]
-            return max(ahead, default=floor)
+
+            # Only floors above the current position
+            # contribute to the remaining upward sweep.
+            ahead = [
+                f for f in floors
+                if f > floor
+            ]
+
+            return max(
+                ahead,
+                default=floor
+            )
+
+        # ----------------------------------------------------
+        # Elevator moving DOWN
+        # ----------------------------------------------------
 
         if elevator.direction == elevator.DOWN:
-            ahead = [f for f in floors if f < floor]
-            return min(ahead, default=floor)
 
+            # Only floors below the current position
+            # contribute to the remaining downward sweep.
+            ahead = [
+                f for f in floors
+                if f < floor
+            ]
+
+            return min(
+                ahead,
+                default=floor
+            )
+
+        # An idle elevator has no current sweep.
         return floor
 
     # --------------------------------------------------------
@@ -83,22 +145,52 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
         Otherwise, estimate the time required to finish
         the current sweep and return toward the passenger.
 
-        This estimate ignores intermediate boarding and
-        dropoff delays.
+        Args:
+            elevator:
+                Elevator being evaluated.
+
+            passenger:
+                Passenger requesting transportation.
+
+        Returns:
+            Estimated number of simulation steps until pickup.
+
+        Notes:
+            This is an approximate estimate.
+
+            It ignores:
+              - Intermediate boarding delays.
+              - Intermediate dropoff delays.
+              - Future passenger requests.
+              - Capacity constraints during the journey.
+
+            Eligibility is checked by select_elevator()
+            before this method is called.
         """
 
+        # Current elevator position.
         current = elevator.current_floor
+
+        # Passenger pickup floor.
         pickup = passenger.source
 
+        # Current elevator direction.
         direction = elevator.direction
+
+        # Direction requested by the passenger.
         requested_direction = passenger.direction
 
         # ----------------------------------------------------
-        # Case 1: Elevator is idle
+        # Case 1: Elevator is IDLE
         # ----------------------------------------------------
 
+        # An idle elevator can travel directly toward
+        # the passenger's pickup floor.
         if direction == elevator.IDLE:
-            return abs(pickup - current)
+
+            return abs(
+                pickup - current
+            )
 
         # ----------------------------------------------------
         # Case 2: Elevator moving UP
@@ -106,16 +198,20 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
 
         if direction == elevator.UP:
 
-            # Elevator is below the passenger and both
-            # are travelling upward.
+            # If the elevator is below the passenger
+            # and the passenger wants to travel upward,
+            # the elevator can pick up the passenger
+            # while continuing its current direction.
             if (
                 pickup >= current
                 and requested_direction == elevator.UP
             ):
+
                 return pickup - current
 
-            # Otherwise, estimate finishing the upward
-            # sweep before returning to the pickup floor.
+            # Otherwise, estimate the time required
+            # to finish the upward sweep and return
+            # to the passenger's pickup floor.
             endpoint = self.get_sweep_endpoint(elevator)
 
             return (
@@ -129,16 +225,19 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
 
         if direction == elevator.DOWN:
 
-            # Elevator is above the passenger and both
-            # are travelling downward.
+            # If the elevator is above the passenger
+            # and the passenger wants to travel downward,
+            # the elevator can pick up the passenger
+            # while continuing its current direction.
             if (
                 pickup <= current
                 and requested_direction == elevator.DOWN
             ):
+
                 return current - pickup
 
             # Otherwise, estimate finishing the downward
-            # sweep before returning to the pickup floor.
+            # sweep and returning to the pickup floor.
             endpoint = self.get_sweep_endpoint(elevator)
 
             return (
@@ -146,7 +245,10 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
                 + abs(endpoint - pickup)
             )
 
-        raise ValueError("Invalid elevator direction")
+        # Reject unsupported elevator direction values.
+        raise ValueError(
+            "Invalid elevator direction"
+        )
 
     # --------------------------------------------------------
     # Elevator selection
@@ -154,22 +256,75 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
 
     def select_elevator(self, passenger):
         """
-        Select the elevator with the smallest estimated
-        pickup waiting time.
+        Select the eligible elevator with the smallest
+        estimated passenger pickup waiting time.
 
-        Ties are resolved by choosing the first elevator
-        in the collection.
+        Eligibility is determined by System.
+
+        An elevator is eligible only if it can transport
+        the passenger directly from source to destination
+        without requiring a transfer.
+
+        Args:
+            passenger:
+                Passenger requesting transportation.
 
         Returns:
-            Selected Elevator object.
+            The eligible Elevator object with the smallest
+            estimated pickup waiting time.
+
+        Ties are resolved by choosing the first eligible
+        elevator in System's elevator collection.
+
+        Raises:
+            ValueError:
+                If no elevator can serve the passenger.
         """
 
-        if not self.elevators:
-            raise ValueError("No elevators available")
+        # ----------------------------------------------------
+        # Retrieve eligible elevators
+        # ----------------------------------------------------
 
+        # System determines which elevators can transport
+        # the passenger without requiring a transfer.
+        #
+        # This allows the scheduler to support:
+        #   - Identical elevators.
+        #   - Zoned elevators.
+        #   - Express elevators.
+        #   - Hybrid elevator configurations.
+        eligible = self.system.eligible_elevators(passenger)
+
+        # ----------------------------------------------------
+        # Validate eligibility
+        # ----------------------------------------------------
+
+        # If no elevator can serve both the source and
+        # destination, the journey cannot be assigned.
+        if not eligible:
+
+            raise ValueError(
+                "No eligible elevators available"
+            )
+
+        # ----------------------------------------------------
+        # Select elevator with minimum estimated wait
+        # ----------------------------------------------------
+
+        # Evaluate the estimated pickup waiting time
+        # for every eligible elevator.
+        #
+        # min() selects the first eligible elevator
+        # when multiple elevators have equal estimates.
+        #
+        # This method only selects an elevator.
+        # System.assign_elevator() registers the passenger.
         return min(
-            self.elevators,
+            eligible,
             key=lambda elevator: (
-                self.estimate_wait_time(elevator, passenger)
+                self.estimate_wait_time(
+                    elevator,
+                    passenger
+                )
             )
         )

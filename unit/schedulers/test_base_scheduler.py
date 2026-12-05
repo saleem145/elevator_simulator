@@ -1,4 +1,3 @@
-
 from unittest.mock import Mock
 
 import pytest
@@ -7,10 +6,50 @@ from src.schedulers.base_scheduler import BaseScheduler
 
 
 # --------------------------------------------------------
+# Fixtures
+# --------------------------------------------------------
+
+@pytest.fixture
+def mock_system():
+    """
+    Create a mocked System containing three elevators.
+
+    BaseScheduler now receives a System instance instead
+    of an elevator collection.
+
+    A mock is sufficient because the base scheduler
+    only stores the System reference.
+
+    Concrete subclasses may access:
+      - system.elevators
+      - system.eligible_elevators(passenger)
+      - system.can_serve(passenger)
+    """
+
+    system = Mock()
+
+    # Create three mock elevators with unique IDs.
+    elevators = []
+
+    for i in range(3):
+        elevator = Mock()
+        elevator.id = i
+        elevators.append(elevator)
+
+    # Store the elevator collection on System.
+    system.elevators = elevators
+
+    # By default, all elevators are eligible.
+    system.eligible_elevators.return_value = elevators
+
+    return system
+
+
+# --------------------------------------------------------
 # Abstract class validation
 # --------------------------------------------------------
 
-def test_cannot_instantiate_base_scheduler():
+def test_cannot_instantiate_base_scheduler(mock_system):
     """
     Verify that BaseScheduler cannot be instantiated directly.
 
@@ -19,16 +58,14 @@ def test_cannot_instantiate_base_scheduler():
     until a subclass provides an implementation.
     """
 
-    elevators = [Mock(), Mock()]
-
     with pytest.raises(
         TypeError,
         match="abstract"
     ):
-        BaseScheduler(elevators)
+        BaseScheduler(mock_system)
 
 
-def test_incomplete_subclass():
+def test_incomplete_subclass(mock_system):
     """
     Verify that a subclass which does not implement
     select_elevator() remains abstract.
@@ -40,23 +77,21 @@ def test_incomplete_subclass():
     class IncompleteScheduler(BaseScheduler):
         pass
 
-    elevators = [Mock(), Mock()]
-
     with pytest.raises(
         TypeError,
         match="abstract"
     ):
-        IncompleteScheduler(elevators)
+        IncompleteScheduler(mock_system)
 
 
 # --------------------------------------------------------
 # Base class initialization
 # --------------------------------------------------------
 
-def test_scheduler_initialization():
+def test_scheduler_initialization(mock_system):
     """
     Verify that the BaseScheduler constructor correctly
-    stores the elevator collection.
+    stores the System reference.
 
     A minimal concrete subclass is defined because
     BaseScheduler cannot be instantiated directly.
@@ -65,31 +100,40 @@ def test_scheduler_initialization():
     class ConcreteScheduler(BaseScheduler):
 
         def select_elevator(self, passenger):
-            return self.elevators[0]
+            return self.system.elevators[0]
 
-    elevators = [Mock(), Mock()]
+    scheduler = ConcreteScheduler(mock_system)
 
-    scheduler = ConcreteScheduler(elevators)
+    # Verify that the original System reference is stored.
+    assert scheduler.system is mock_system
 
-    # Verify that the original collection is stored.
-    assert scheduler.elevators is elevators
+    # Verify that the scheduler can access the elevators
+    # managed by System.
+    assert len(scheduler.system.elevators) == 3
 
-    # Verify that the collection contains both elevators.
-    assert len(scheduler.elevators) == 2
+    assert (
+        scheduler.system.elevators[0]
+        is mock_system.elevators[0]
+    )
 
-    assert scheduler.elevators[0] is elevators[0]
-    assert scheduler.elevators[1] is elevators[1]
+    assert (
+        scheduler.system.elevators[1]
+        is mock_system.elevators[1]
+    )
 
 
 def test_scheduler_empty_elevator_collection():
     """
-    Verify that BaseScheduler accepts an empty collection.
+    Verify that BaseScheduler can be initialized with
+    a System whose elevator collection is empty.
 
-    The base class does not validate the number of elevators.
-    Validation is handled by the System constructor.
+    The base class does not validate elevator counts.
 
-    This test documents the current behavior rather than
-    imposing additional validation requirements.
+    In the actual simulator, System.__init__() rejects
+    an empty elevator collection.
+
+    This test documents BaseScheduler's behavior
+    independently of System validation.
     """
 
     class ConcreteScheduler(BaseScheduler):
@@ -97,19 +141,20 @@ def test_scheduler_empty_elevator_collection():
         def select_elevator(self, passenger):
             return None
 
-    elevators = []
+    system = Mock()
+    system.elevators = []
 
-    scheduler = ConcreteScheduler(elevators)
+    scheduler = ConcreteScheduler(system)
 
-    assert scheduler.elevators is elevators
-    assert len(scheduler.elevators) == 0
+    assert scheduler.system is system
+    assert len(scheduler.system.elevators) == 0
 
 
 # --------------------------------------------------------
 # Abstract method implementation
 # --------------------------------------------------------
 
-def test_concrete_subclass_can_be_instantiated():
+def test_concrete_subclass_can_be_instantiated(mock_system):
     """
     Verify that a subclass implementing select_elevator()
     can be instantiated successfully.
@@ -118,92 +163,190 @@ def test_concrete_subclass_can_be_instantiated():
     class ConcreteScheduler(BaseScheduler):
 
         def select_elevator(self, passenger):
-            return self.elevators[0]
+            return self.system.elevators[0]
 
-    elevators = [Mock(), Mock()]
-
-    scheduler = ConcreteScheduler(elevators)
+    scheduler = ConcreteScheduler(mock_system)
 
     assert isinstance(scheduler, BaseScheduler)
 
+    # Verify that the subclass retains System.
+    assert scheduler.system is mock_system
 
-def test_select_elevator_interface():
+
+def test_select_elevator_interface(mock_system):
     """
     Verify that a concrete subclass can implement the
     select_elevator() interface.
 
-    The test uses mocked elevators and a mocked passenger
-    because their internal behavior is irrelevant here.
+    The subclass retrieves eligible elevators through
+    System rather than accessing an elevator collection
+    stored directly on the scheduler.
+
+    The test also verifies that selection does not
+    register passengers with the elevator.
     """
 
     class ConcreteScheduler(BaseScheduler):
 
         def select_elevator(self, passenger):
-            return self.elevators[0]
 
-    elevators = [Mock(), Mock()]
+            # Retrieve elevators capable of serving
+            # the passenger without a transfer.
+            eligible = self.system.eligible_elevators(
+                passenger
+            )
+
+            # Select the first eligible elevator.
+            return eligible[0]
+
     passenger = Mock()
 
-    scheduler = ConcreteScheduler(elevators)
+    scheduler = ConcreteScheduler(mock_system)
 
     selected = scheduler.select_elevator(passenger)
 
-    # The scheduler should return an elevator object.
-    assert selected is elevators[0]
+    # Verify that System was asked for eligible elevators.
+    mock_system.eligible_elevators.assert_called_once_with(
+        passenger
+    )
 
-    # Selection should not modify passenger queues.
-    elevators[0].add_waiting_passenger.assert_not_called()
+    # Verify that the correct elevator was selected.
+    assert selected is mock_system.elevators[0]
+
+    # Selection must not register the passenger.
+    selected.add_waiting_passenger.assert_not_called()
 
 
 # --------------------------------------------------------
 # Inheritance behavior
 # --------------------------------------------------------
 
-def test_subclass_inherits_elevator_reference():
+def test_subclass_inherits_system_reference(mock_system):
     """
-    Verify that subclasses inherit access to the
-    elevator collection through self.elevators.
+    Verify that subclasses inherit access to System
+    through self.system.
+
+    This allows different scheduling algorithms
+    to inspect the same elevator collection.
     """
 
     class ConcreteScheduler(BaseScheduler):
 
         def select_elevator(self, passenger):
-            return self.elevators[-1]
+            return self.system.elevators[-1]
 
-    elevators = [Mock(), Mock(), Mock()]
-
-    scheduler = ConcreteScheduler(elevators)
+    scheduler = ConcreteScheduler(mock_system)
 
     selected = scheduler.select_elevator(Mock())
 
-    assert selected is elevators[2]
+    assert selected is mock_system.elevators[2]
 
 
-def test_scheduler_retains_elevator_reference():
+def test_scheduler_retains_system_reference(mock_system):
     """
-    Verify that BaseScheduler stores a reference to the
-    original elevator collection rather than copying it.
+    Verify that BaseScheduler stores the original
+    System reference rather than copying it.
 
-    Changes to the original list should therefore be
-    visible through the scheduler.
+    Changes to System's elevator collection should
+    therefore be visible through the scheduler.
     """
 
     class ConcreteScheduler(BaseScheduler):
 
         def select_elevator(self, passenger):
-            return self.elevators[0]
+            return self.system.elevators[0]
 
-    elevators = [Mock()]
+    scheduler = ConcreteScheduler(mock_system)
 
-    scheduler = ConcreteScheduler(elevators)
+    # Verify that the scheduler references the
+    # original System instance.
+    assert scheduler.system is mock_system
 
     # Add another elevator after scheduler construction.
     new_elevator = Mock()
-    elevators.append(new_elevator)
+    new_elevator.id = 3
+
+    mock_system.elevators.append(new_elevator)
 
     # The scheduler should see the updated collection.
-    assert len(scheduler.elevators) == 2
-    assert scheduler.elevators[1] is new_elevator
+    assert len(scheduler.system.elevators) == 4
+
+    assert scheduler.system.elevators[3] is new_elevator
+
+
+# --------------------------------------------------------
+# System eligibility access
+# --------------------------------------------------------
+
+def test_scheduler_can_access_eligible_elevators(mock_system):
+    """
+    Verify that a concrete scheduler can retrieve
+    eligible elevators through System.
+
+    This is important for zoned and express elevators,
+    where not every elevator can serve every passenger.
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def select_elevator(self, passenger):
+
+            eligible = self.system.eligible_elevators(
+                passenger
+            )
+
+            return eligible[0]
+
+    passenger = Mock()
+
+    # Only the second elevator is eligible.
+    mock_system.eligible_elevators.return_value = [
+        mock_system.elevators[1]
+    ]
+
+    scheduler = ConcreteScheduler(mock_system)
+
+    selected = scheduler.select_elevator(passenger)
+
+    assert selected is mock_system.elevators[1]
+
+    mock_system.eligible_elevators.assert_called_once_with(
+        passenger
+    )
+
+
+def test_scheduler_can_access_can_serve(mock_system):
+    """
+    Verify that subclasses can call System.can_serve()
+    to determine whether a passenger's journey is
+    supported without requiring a transfer.
+
+    BaseScheduler does not perform this validation
+    itself. The concrete subclass decides how to use it.
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def select_elevator(self, passenger):
+
+            if not self.system.can_serve(passenger):
+                return None
+
+            return self.system.elevators[0]
+
+    passenger = Mock()
+
+    mock_system.can_serve.return_value = False
+
+    scheduler = ConcreteScheduler(mock_system)
+
+    selected = scheduler.select_elevator(passenger)
+
+    assert selected is None
+
+    mock_system.can_serve.assert_called_once_with(
+        passenger
+    )
 
 
 # --------------------------------------------------------
@@ -219,7 +362,10 @@ def test_abstract_method_registration():
     provide an implementation before instantiation.
     """
 
-    assert "select_elevator" in BaseScheduler.__abstractmethods__
+    assert (
+        "select_elevator"
+        in BaseScheduler.__abstractmethods__
+    )
 
 
 def test_implemented_method_is_not_abstract():

@@ -1,3 +1,4 @@
+
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -21,19 +22,26 @@ def mock_dependencies():
 
     Mock(spec=Elevator) isolates System from the actual
     elevator movement and direction heuristic logic.
+
+    The scheduler factory is also mocked so that System
+    can be tested independently of scheduling algorithms.
     """
 
     elevators = []
 
     for i, floor in enumerate((0, 19)):
+
+        # Create a mock that behaves like an Elevator.
         elevator = Mock(spec=Elevator)
 
+        # Elevator identity and configuration.
         elevator.id = i
         elevator.served_floors = frozenset(range(20))
         elevator.current_floor = floor
         elevator.direction = Elevator.IDLE
 
         # Simulate the real Elevator.can_serve() behavior.
+        #
         # Capture elevator using a default argument to avoid
         # Python's late-binding behavior in closures.
         elevator.can_serve.side_effect = (
@@ -43,11 +51,15 @@ def mock_dependencies():
             )
         )
 
+        # Default passenger counts.
         elevator.travelling_passenger_count.return_value = 0
         elevator.waiting_passenger_count.return_value = 0
+
+        # By default, elevators have no pending work.
         elevator.has_waiting_passengers.return_value = False
         elevator.has_onboard_passengers.return_value = False
 
+        # Default elevator update event.
         elevator.update.return_value = {
             "floor": floor,
             "boarded": [],
@@ -57,16 +69,26 @@ def mock_dependencies():
 
         elevators.append(elevator)
 
+    # --------------------------------------------------------
+    # Mock scheduler factory
+    # --------------------------------------------------------
+
     # System resolves its scheduler using get_scheduler().
-    # Replace the factory to isolate System from scheduling.
+    #
+    # Replace the factory to isolate System from the
+    # actual scheduling implementations.
     with patch("src.system.get_scheduler") as mock_factory:
+
         scheduler = Mock()
 
+        # get_scheduler() returns a scheduler class.
+        #
+        # Calling that class constructs our mocked scheduler.
         mock_factory.return_value = Mock(
             return_value=scheduler
         )
 
-        # The existing scheduler interface takes one passenger.
+        # By default, assign passengers to elevator zero.
         scheduler.select_elevator.side_effect = (
             lambda passenger: elevators[0]
         )
@@ -83,7 +105,12 @@ def system(mock_dependencies):
     """
     Create a fresh System with two supplied elevators.
 
-    System no longer accepts or derives num_floors.
+    System accepts:
+      - elevators
+      - scheduler
+
+    The scheduler receives the System instance rather
+    than the elevator collection.
     """
 
     return System(
@@ -94,7 +121,10 @@ def system(mock_dependencies):
 
 @pytest.fixture
 def passenger():
-    """Create a valid passenger travelling from floor 0 to 5."""
+    """
+    Create a valid passenger travelling from floor 0
+    to floor 5 at simulation time zero.
+    """
 
     return Passenger(
         passenger_id="P1",
@@ -113,23 +143,32 @@ def test_initialization(system, mock_dependencies):
     Verify that System initializes its elevator collection,
     scheduler, simulation clock, and execution status.
 
-    It must not maintain num_floors or served_floors.
+    System must not maintain num_floors or served_floors.
     """
 
     assert system.num_elevators == 2
 
+    # Floor configuration belongs to individual elevators.
     assert not hasattr(system, "num_floors")
     assert not hasattr(system, "served_floors")
 
+    # Verify the elevator collection.
     assert system.elevators == mock_dependencies["elevators"]
+
+    # System creates a shallow copy of the supplied list.
     assert system.elevators is not mock_dependencies["elevators"]
 
+    # Verify initial simulation state.
     assert system.current_time == 0
     assert system.has_run is False
 
+    # Verify scheduler lookup.
     mock_dependencies["get_scheduler"].assert_called_once_with(
         "round_robin_scheduler"
     )
+
+    # Verify the scheduler instance is stored.
+    assert system.scheduler is mock_dependencies["scheduler"]
 
 
 def test_constructor_copies_elevator_list(mock_dependencies):
@@ -138,6 +177,8 @@ def test_constructor_copies_elevator_list(mock_dependencies):
 
     Modifying the caller's list must not change the collection
     stored inside System.
+
+    The Elevator objects themselves are not copied.
     """
 
     original = mock_dependencies["elevators"]
@@ -147,11 +188,14 @@ def test_constructor_copies_elevator_list(mock_dependencies):
         scheduler="round_robin_scheduler"
     )
 
+    # Verify that the same elevator objects are retained.
     assert system.elevators[0] is original[0]
     assert system.elevators[1] is original[1]
 
+    # Modify the caller's list.
     original.clear()
 
+    # System must still retain both elevators.
     assert len(system.elevators) == 2
 
 
@@ -188,6 +232,7 @@ def test_single_elevator(mock_dependencies):
 
     assert system.num_elevators == 1
     assert system.elevators[0] is elevator
+
     assert not hasattr(system, "num_floors")
 
 
@@ -201,7 +246,10 @@ def test_different_served_floors(mock_dependencies):
 
     elevators = mock_dependencies["elevators"]
 
+    # Elevator 0 serves the lower zone.
     elevators[0].served_floors = frozenset(range(10))
+
+    # Elevator 1 serves the lobby and upper zone.
     elevators[1].served_floors = frozenset(
         {0} | set(range(10, 20))
     )
@@ -212,6 +260,7 @@ def test_different_served_floors(mock_dependencies):
     )
 
     assert system.num_elevators == 2
+
     assert (
         system.elevators[0].served_floors
         != system.elevators[1].served_floors
@@ -239,8 +288,16 @@ def test_different_elevator_capacities(mock_dependencies):
     assert system.elevators[1].capacity == 12
 
 
+# --------------------------------------------------------
+# Invalid system configuration
+# --------------------------------------------------------
+
 def test_no_elevators():
-    """Verify that an empty elevator collection is rejected."""
+    """
+    Verify that an empty elevator collection is rejected.
+
+    System requires at least one elevator to operate.
+    """
 
     with pytest.raises(
         ValueError,
@@ -268,7 +325,10 @@ def test_non_elevator_object():
         )
 
 
-@pytest.mark.parametrize("bad_id", [-1, 2, 10])
+@pytest.mark.parametrize(
+    "bad_id",
+    [-1, 2, 10]
+)
 def test_invalid_elevator_id(mock_dependencies, bad_id):
     """
     Verify that elevator IDs must match list indices.
@@ -308,17 +368,41 @@ def test_invalid_scheduler(mock_dependencies):
         )
 
 
-def test_scheduler_receives_elevators(system, mock_dependencies):
+# --------------------------------------------------------
+# Scheduler initialization
+# --------------------------------------------------------
+
+def test_scheduler_receives_system(
+    system,
+    mock_dependencies
+):
     """
-    Verify that the scheduler constructor receives
-    System's elevator collection.
+    Verify that System passes itself to the scheduler
+    constructor rather than passing the elevator list.
+
+    The scheduler needs access to System so it can:
+      - Retrieve all elevators.
+      - Determine which elevators are eligible.
+      - Select an elevator capable of serving a passenger
+        without requiring a transfer.
+
+    This test verifies the constructor interface used
+    by all scheduling algorithms.
     """
 
+    # Retrieve the mocked scheduler class returned
+    # by get_scheduler().
     scheduler_class = (
         mock_dependencies["get_scheduler"].return_value
     )
 
-    scheduler_class.assert_called_once_with(system.elevators)
+    # Verify that the scheduler was constructed with
+    # the System instance itself.
+    scheduler_class.assert_called_once_with(system)
+
+    # Verify that System stores the scheduler instance
+    # returned by the constructor.
+    assert system.scheduler is mock_dependencies["scheduler"]
 
 
 # --------------------------------------------------------
@@ -338,6 +422,8 @@ def test_can_serve_first_elevator(system, passenger):
     system.elevators[0].can_serve.assert_called_once_with(
         passenger
     )
+
+    # The second elevator should not be checked.
     system.elevators[1].can_serve.assert_not_called()
 
 
@@ -347,6 +433,7 @@ def test_can_serve_second_elevator(system, passenger):
     the first elevator cannot serve the passenger.
     """
 
+    # Elevator 0 cannot serve destination floor 5.
     system.elevators[0].served_floors = frozenset(range(5))
 
     assert system.can_serve(passenger) is True
@@ -354,6 +441,7 @@ def test_can_serve_second_elevator(system, passenger):
     system.elevators[0].can_serve.assert_called_once_with(
         passenger
     )
+
     system.elevators[1].can_serve.assert_called_once_with(
         passenger
     )
@@ -367,7 +455,10 @@ def test_can_serve_no_elevator(system):
 
     passenger = Passenger("P2", 2, 18, 0)
 
+    # Elevator 0 serves floors 0-9.
     system.elevators[0].served_floors = frozenset(range(10))
+
+    # Elevator 1 serves floors 10-19.
     system.elevators[1].served_floors = frozenset(
         range(10, 20)
     )
@@ -413,6 +504,7 @@ def test_eligible_elevators_none(system):
     passenger = Passenger("P2", 2, 18, 0)
 
     system.elevators[0].served_floors = frozenset(range(10))
+
     system.elevators[1].served_floors = frozenset(
         range(10, 20)
     )
@@ -432,14 +524,18 @@ def test_cross_zone_requires_transfer(system):
 
     passenger = Passenger("P2", 2, 18, 0)
 
+    # Lower-zone elevator.
     system.elevators[0].served_floors = frozenset(
         {0} | set(range(1, 10))
     )
+
+    # Upper-zone elevator.
     system.elevators[1].served_floors = frozenset(
         {0} | set(range(10, 20))
     )
 
     assert system.can_serve(passenger) is False
+
     assert system.eligible_elevators(passenger) == []
 
     with pytest.raises(
@@ -448,6 +544,7 @@ def test_cross_zone_requires_transfer(system):
     ):
         system.run([passenger])
 
+    # Validation fails before the simulation begins.
     assert system.has_run is False
 
 
@@ -455,10 +552,14 @@ def test_cross_zone_requires_transfer(system):
 # Elevator assignment
 # --------------------------------------------------------
 
-def test_assign_elevator(system, mock_dependencies, passenger):
+def test_assign_elevator(
+    system,
+    mock_dependencies,
+    passenger
+):
     """
     Verify that System:
-      1. Calls the scheduler.
+      1. Calls the scheduler to select an elevator.
       2. Registers the passenger with the selected elevator.
       3. Returns the selected elevator.
     """
@@ -469,7 +570,9 @@ def test_assign_elevator(system, mock_dependencies, passenger):
 
     mock_dependencies[
         "scheduler"
-    ].select_elevator.assert_called_once_with(passenger)
+    ].select_elevator.assert_called_once_with(
+        passenger
+    )
 
     selected.add_waiting_passenger.assert_called_once_with(
         passenger
@@ -479,7 +582,9 @@ def test_assign_elevator(system, mock_dependencies, passenger):
 
 
 def test_assign_second_elevator(
-    system, mock_dependencies, passenger
+    system,
+    mock_dependencies,
+    passenger
 ):
     """
     Verify that System uses the scheduler's selected elevator
@@ -488,6 +593,7 @@ def test_assign_second_elevator(
 
     selected = system.elevators[1]
 
+    # Override the scheduler's default selection.
     mock_dependencies[
         "scheduler"
     ].select_elevator.side_effect = None
@@ -523,6 +629,7 @@ def test_update(system):
         elevator.update.assert_called_once_with(0)
 
     assert len(events) == 2
+
     assert events[0]["elevator_id"] == 0
     assert events[1]["elevator_id"] == 1
 
@@ -592,7 +699,9 @@ def test_update_event_contents(system):
 # --------------------------------------------------------
 
 def test_no_pending_work(system):
-    """Verify that an empty system has no pending work."""
+    """
+    Verify that an empty system has no pending work.
+    """
 
     assert not system.has_pending_work()
 
@@ -665,10 +774,14 @@ def test_duplicate_passenger_ids(system):
         (0, 20),
     ]
 )
-def test_unserviceable_journey(system, source, destination):
+def test_unserviceable_journey(
+    system,
+    source,
+    destination
+):
     """
     Verify that unsupported source or destination floors
-    are rejected through the new System.can_serve() check.
+    are rejected through System.can_serve().
 
     System no longer uses building-wide floor boundaries.
     """
@@ -701,7 +814,9 @@ def test_already_boarded_passenger(system):
 
 
 def test_invalid_max_time(system):
-    """Verify that max_time must be positive."""
+    """
+    Verify that max_time must be positive.
+    """
 
     with pytest.raises(
         ValueError,
@@ -784,6 +899,7 @@ def test_empty_simulation(system):
 
     assert isinstance(passenger_df, pd.DataFrame)
     assert passenger_df.empty
+
     assert list(passenger_df.columns) == System.PASSENGER_COLUMNS
 
     assert system.current_time == 0
@@ -819,6 +935,10 @@ def test_run_after_manual_update(system):
     ):
         system.run([])
 
+
+# --------------------------------------------------------
+# Simulation timeout
+# --------------------------------------------------------
 
 def test_simulation_timeout(system):
     """

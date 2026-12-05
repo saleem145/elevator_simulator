@@ -33,6 +33,10 @@ class System:
 
     Transfers between elevators are not supported.
 
+    The scheduler receives a reference to System, allowing
+    it to inspect elevators and retrieve eligible elevators
+    for each passenger request.
+
     The simulation is designed to run once per instance.
     """
 
@@ -154,11 +158,20 @@ class System:
         # Initialize scheduler
         # ----------------------------------------------------
 
-        # The scheduler receives the complete elevator list.
+        # The scheduler receives a reference to System
+        # rather than the elevator collection.
         #
-        # Scheduler eligibility filtering will be implemented
-        # separately in a future update.
-        self.scheduler = scheduler_class(self.elevators)
+        # This allows scheduling algorithms to access:
+        #
+        #   self.system.elevators
+        #   self.system.can_serve(passenger)
+        #   self.system.eligible_elevators(passenger)
+        #
+        # System remains responsible for registering
+        # passengers with their assigned elevators.
+        #
+        # The scheduler only selects an eligible elevator.
+        self.scheduler = scheduler_class(self)
 
         # ----------------------------------------------------
         # Initialize simulation state
@@ -234,10 +247,13 @@ class System:
 
     def assign_elevator(self, passenger):
         """
-        Assign a passenger request to an elevator.
+        Assign a passenger request to an eligible elevator.
 
-        The scheduler selects the elevator according
+        The scheduler selects an elevator according
         to its configured scheduling algorithm.
+
+        The scheduler can retrieve eligible elevators
+        through System.eligible_elevators().
 
         The passenger is then registered with the
         selected elevator.
@@ -249,15 +265,17 @@ class System:
         Returns:
             The Elevator object assigned to the passenger.
 
-        Note:
-            The scheduler currently receives only the
-            passenger argument.
-
-            Eligibility filtering will be incorporated
-            into the scheduler interface separately.
+        Raises:
+            ValueError:
+                If the scheduler cannot find an eligible
+                elevator or the selected elevator cannot
+                serve the passenger.
         """
 
         # Select an elevator using the configured scheduler.
+        #
+        # The scheduler uses System.eligible_elevators()
+        # to determine which elevators can serve the journey.
         elevator = self.scheduler.select_elevator(passenger)
 
         # Register the passenger with the selected elevator.
@@ -458,7 +476,7 @@ class System:
             # Verify that at least one elevator can serve
             # the complete passenger journey directly.
             #
-            # It also rejects journeys requiring a transfer,
+            # This also rejects journeys requiring a transfer,
             # since transfers are not currently supported.
             if not self.can_serve(passenger):
                 raise ValueError(
@@ -576,7 +594,7 @@ class System:
 
         # Every accepted passenger must have completed
         # their journey.
-        if not all(p.is_completed for p in requests): # pragma: no cover
+        if not all(p.is_completed for p in requests):  # pragma: no cover
             raise RuntimeError(
                 "Simulation ended with incomplete passengers"
             )

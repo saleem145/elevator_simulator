@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 
 from src.schedulers import get_scheduler
@@ -5,6 +7,9 @@ from src.schedulers.base_scheduler import BaseScheduler
 from src.schedulers.round_robin_scheduler import RoundRobinScheduler
 from src.schedulers.estimated_wait_time_scheduler import (
     EstimatedWaitTimeScheduler
+)
+from src.schedulers.least_recently_assigned_scheduler import (
+    LeastRecentlyAssignedScheduler
 )
 
 
@@ -33,7 +38,48 @@ REGISTERED_SCHEDULERS = [
         "estimated_wait_time_scheduler",
         EstimatedWaitTimeScheduler
     ),
+    (
+        "least_recently_assigned_scheduler",
+        LeastRecentlyAssignedScheduler
+    ),
 ]
+
+
+# --------------------------------------------------------
+# Fixtures
+# --------------------------------------------------------
+
+@pytest.fixture
+def mock_system():
+    """
+    Create a mocked System containing three elevators.
+
+    The scheduler constructors now receive a System
+    instance rather than a list of elevators.
+
+    Actual Elevator objects are unnecessary because
+    the scheduler constructors only need to retain
+    the System reference.
+
+    LeastRecentlyAssignedScheduler additionally
+    inspects system.elevators to initialize its
+    assignment history.
+    """
+
+    system = Mock()
+
+    # Create three mock elevators with unique IDs.
+    elevators = []
+
+    for i in range(3):
+        elevator = Mock()
+        elevator.id = i
+        elevators.append(elevator)
+
+    # Store the elevator collection on the mock System.
+    system.elevators = elevators
+
+    return system
 
 
 # --------------------------------------------------------
@@ -81,8 +127,10 @@ def test_get_valid_scheduler(scheduler_name, expected_class):
         "nearest_elevator_scheduler",
         "round_robin",
         "estimated_wait_time",
+        "least_recently_assigned",
         "RoundRobinScheduler",
         "EstimatedWaitTimeScheduler",
+        "LeastRecentlyAssignedScheduler",
         "",
         None,
         123,
@@ -125,6 +173,13 @@ def test_get_invalid_scheduler(scheduler_name):
         "estimated_wait_time_scheduler ",
         " estimated_wait_time_scheduler",
         "estimated-wait-time-scheduler",
+
+        # Invalid least-recently-assigned names.
+        "LEAST_RECENTLY_ASSIGNED_SCHEDULER",
+        "Least_Recently_Assigned_Scheduler",
+        "least_recently_assigned_scheduler ",
+        " least_recently_assigned_scheduler",
+        "least-recently-assigned-scheduler",
     ]
 )
 def test_scheduler_name_is_exact(scheduler_name):
@@ -137,7 +192,7 @@ def test_scheduler_name_is_exact(scheduler_name):
       - Underscores versus hyphens.
 
     This test documents the current behavior
-    for both registered scheduling algorithms.
+    for all registered scheduling algorithms.
     """
 
     assert get_scheduler(scheduler_name) is None
@@ -160,7 +215,7 @@ def test_get_scheduler_returns_class(
     class rather than an initialized scheduler object.
 
     System is responsible for constructing the
-    scheduler and passing it the elevator collection.
+    scheduler and passing itself to the constructor.
     """
 
     scheduler_class = get_scheduler(scheduler_name)
@@ -181,33 +236,26 @@ def test_get_scheduler_returns_class(
     REGISTERED_SCHEDULERS
 )
 def test_returned_scheduler_can_be_instantiated(
+    mock_system,
     scheduler_name,
     expected_class
 ):
     """
     Verify that each registered scheduler can be
-    instantiated with an elevator collection.
+    instantiated with a System instance.
 
-    Actual Elevator objects are unnecessary because
-    both scheduler constructors only store the
-    elevator collection.
+    The scheduler should retain the original System
+    reference rather than the elevator collection.
 
     Scheduling behavior is tested separately in
     the corresponding scheduler unit tests.
     """
 
-    # Create placeholder elevator objects.
-    elevators = [
-        object(),
-        object(),
-        object()
-    ]
-
     # Retrieve the scheduler class from the registry.
     scheduler_class = get_scheduler(scheduler_name)
 
-    # Construct the scheduler.
-    scheduler = scheduler_class(elevators)
+    # Construct the scheduler with System.
+    scheduler = scheduler_class(mock_system)
 
     # Verify the correct implementation was constructed.
     assert isinstance(
@@ -215,31 +263,99 @@ def test_returned_scheduler_can_be_instantiated(
         expected_class
     )
 
-    # Verify that the original elevator collection is stored.
-    assert scheduler.elevators is elevators
+    # Verify that the original System reference is stored.
+    assert scheduler.system is mock_system
 
 
 # --------------------------------------------------------
 # Round-robin-specific initialization
 # --------------------------------------------------------
 
-def test_round_robin_initial_index():
+def test_round_robin_initial_index(mock_system):
     """
     Verify that RoundRobinScheduler initializes its
     next_elevator index to zero.
 
     This behavior is specific to round-robin scheduling.
-    EstimatedWaitTimeScheduler does not maintain
-    a round-robin index.
     """
-
-    elevators = [object(), object()]
 
     scheduler_class = get_scheduler("round_robin_scheduler")
 
-    scheduler = scheduler_class(elevators)
+    scheduler = scheduler_class(mock_system)
 
     assert scheduler.next_elevator == 0
+
+    # Verify that the scheduler retains System.
+    assert scheduler.system is mock_system
+
+
+# --------------------------------------------------------
+# Least-recently-assigned initialization
+# --------------------------------------------------------
+
+def test_least_recently_assigned_initial_counter(mock_system):
+    """
+    Verify that LeastRecentlyAssignedScheduler initializes
+    its assignment counter to zero.
+
+    The counter is incremented after each passenger
+    assignment, allowing assignments occurring during
+    the same simulation time step to be distinguished.
+    """
+
+    scheduler_class = get_scheduler(
+        "least_recently_assigned_scheduler"
+    )
+
+    scheduler = scheduler_class(mock_system)
+
+    assert scheduler.assignment_count == 0
+
+
+def test_least_recently_assigned_initial_history(mock_system):
+    """
+    Verify that every elevator initially has an
+    assignment sequence number of -1.
+
+    A value of -1 indicates that the elevator has
+    never received a passenger assignment.
+
+    The dictionary is indexed by elevator ID.
+    """
+
+    scheduler_class = get_scheduler(
+        "least_recently_assigned_scheduler"
+    )
+
+    scheduler = scheduler_class(mock_system)
+
+    assert scheduler.last_assigned == {
+        0: -1,
+        1: -1,
+        2: -1
+    }
+
+    # Verify that the scheduler retains System.
+    assert scheduler.system is mock_system
+
+
+def test_least_recently_assigned_single_elevator():
+    """
+    Verify that assignment history is initialized
+    correctly when System contains only one elevator.
+    """
+
+    system = Mock()
+
+    elevator = Mock()
+    elevator.id = 0
+
+    system.elevators = [elevator]
+
+    scheduler = LeastRecentlyAssignedScheduler(system)
+
+    assert scheduler.assignment_count == 0
+    assert scheduler.last_assigned == {0: -1}
 
 
 # --------------------------------------------------------
@@ -292,10 +408,10 @@ def test_get_scheduler_does_not_create_instance(
     A successful lookup demonstrates that the registry
     does not instantiate the scheduler.
 
-    This test applies to both registered schedulers.
+    This test applies to all three registered schedulers.
     """
 
-    def fail_if_called(self, elevators):
+    def fail_if_called(self, system):
         raise AssertionError(
             "Scheduler constructor should not be called"
         )

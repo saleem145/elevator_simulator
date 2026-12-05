@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 
+
 class BaseScheduler(ABC):
     """
     Abstract base class for elevator scheduling algorithms.
@@ -7,36 +8,41 @@ class BaseScheduler(ABC):
     A scheduler is responsible for selecting which elevator
     should serve an incoming passenger request.
 
-    The scheduler has access to all elevators in the system
-    and may inspect their state when making assignments.
+    The scheduler has access to the System instance and
+    can inspect its elevators and their current state.
+
+    The System class determines which elevators are eligible
+    to serve a passenger without requiring a transfer.
 
     Different scheduling algorithms can be implemented by
     subclassing BaseScheduler and overriding select_elevator().
 
     Examples include:
       - Round-robin scheduling.
+      - Estimated-wait-time scheduling.
       - Nearest-elevator scheduling.
-      - Least-loaded elevator scheduling.
 
-    The scheduler only selects an elevator. The System class
-    is responsible for registering the passenger with the
-    selected elevator.
+    The scheduler only selects an elevator.
+    System is responsible for registering the passenger
+    with the selected elevator.
     """
 
-    def __init__(self, elevators):
+    def __init__(self, system):
         """
         Initialize the scheduler.
 
         Args:
-            elevators: Collection of Elevator objects managed
-                       by the simulation system.
+            system:
+                System instance managing the elevator simulation.
 
-        The scheduler retains a reference to the elevators,
-        allowing it to inspect their current positions,
-        directions, occupancy, and waiting passengers.
+        The scheduler retains a reference to System,
+        allowing it to access:
+          - All elevators.
+          - Eligible elevators for a passenger.
+          - Elevator positions, directions, and occupancy.
         """
 
-        self.elevators = elevators
+        self.system = system
 
     # --------------------------------------------------------
     # Elevator selection
@@ -45,21 +51,27 @@ class BaseScheduler(ABC):
     @abstractmethod
     def select_elevator(self, passenger):
         """
-        Select an elevator to serve a passenger request.
+        Select an eligible elevator to serve a passenger.
 
         Args:
-            passenger: Passenger object containing the
-                       pickup floor, destination floor,
-                       and request time.
+            passenger:
+                Passenger requesting transportation.
 
         Returns:
-            The Elevator object selected to serve the passenger.
+            An eligible Elevator object selected according
+            to the scheduling algorithm.
 
-        Subclasses must implement this method according
-        to their scheduling strategy.
+        Subclasses should use:
 
-        This method should not register the passenger with
-        the elevator. Registration is handled by System.
+            self.system.eligible_elevators(passenger)
+
+        to obtain elevators capable of completing the
+        passenger's journey without a transfer.
+
+        This method should not register the passenger
+        with the selected elevator.
+
+        Registration remains the responsibility of System.
         """
 
         pass  # pragma: no cover
