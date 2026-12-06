@@ -283,23 +283,31 @@ A passenger contains:
 
 The passenger lifecycle allows the simulator to calculate:
 
-\[
-T_{\text{wait}}=T_{\text{pickup}}-T_{\text{request}}
-\]
 
-\[
-T_{\text{travel}}=T_{\text{dropoff}}-T_{\text{pickup}}
-\]
+Waiting time:
 
-\[
-T_{\text{total}}=T_{\text{dropoff}}-T_{\text{request}}
-\]
+$$
+T_{\text{wait}} = T_{\text{pickup}} - T_{\text{request}}
+$$
+
+Travel time:
+
+$$
+T_{\text{travel}} = T_{\text{dropoff}} - T_{\text{pickup}}
+$$
+
+Total time:
+
+$$
+T_{\text{total}} = T_{\text{dropoff}} - T_{\text{request}}
+$$
 
 Therefore:
 
-\[
-T_{\text{total}}=T_{\text{wait}}+T_{\text{travel}}
-\]
+$$
+T_{\text{total}} = T_{\text{wait}} + T_{\text{travel}}
+$$
+
 
 ### PassengerCollection
 
