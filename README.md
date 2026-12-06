@@ -150,13 +150,13 @@ The CLI accepts the following names with `--scheduler`. Python code can obtain a
 | `onboard_passenger_count_scheduler` | Fewest passengers currently onboard |
 | `waiting_passenger_count_scheduler` | Fewest passengers currently waiting for pickup |
 
-For a cost-based scheduler and incoming passenger `p`, the shared selection method chooses:
+The scheduler selects the eligible elevator with the lowest cost.
 
 $$
-e^*=\operatorname*{arg\,min}_{e\in\mathcal{E}(p)} C(e,p),
+e^* = \arg\min_{e \in \mathcal{E}(p)} C(e,p)
 $$
 
-where `E(p)` is the ordered list of eligible elevators. Ties select the first elevator in that list.
+Here, E(p) represents the elevators eligible to serve passenger p.
 
 ### Estimated pickup wait
 
