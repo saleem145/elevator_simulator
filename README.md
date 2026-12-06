@@ -456,9 +456,9 @@ Unlike the estimated-wait-time scheduler, this algorithm does not consider the t
 
 The estimated travel time is:
 
-\[
-T_{\text{travel}}=|D-S|+N_{\text{stops}}
-\]
+$$
+T_{\text{travel}} = |D-S| + N_{\text{stops}}
+$$
 
 Where:
 
