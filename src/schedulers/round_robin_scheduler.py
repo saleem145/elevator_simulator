@@ -1,6 +1,5 @@
 from .base_scheduler import BaseScheduler
 
-
 class RoundRobinScheduler(BaseScheduler):
     """
     Implements eligibility-aware round-robin elevator scheduling.
@@ -61,6 +60,15 @@ class RoundRobinScheduler(BaseScheduler):
 
         # Start by considering the first elevator.
         self.next_elevator = 0
+
+
+    # --------------------------------------------------------
+    # Reset the scheduler
+    # --------------------------------------------------------
+
+    def reset(self):
+        self.next_elevator = 0
+
 
     # --------------------------------------------------------
     # Elevator selection

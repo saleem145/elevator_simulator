@@ -44,6 +44,20 @@ class BaseScheduler(ABC):
 
         self.system = system
 
+
+    # --------------------------------------------------------
+    # Reset scheduler
+    # --------------------------------------------------------
+
+    def reset(self):
+        """
+        Reset scheduler state before another simulation.
+
+        Stateless schedulers require no action.
+        """
+        pass
+
+
     # --------------------------------------------------------
     # Elevator selection
     # --------------------------------------------------------

@@ -183,6 +183,64 @@ class System:
         # Prevent repeated execution of the same simulation.
         self.has_run = False
 
+
+    # --------------------------------------------------------
+    # System reset
+    # --------------------------------------------------------
+
+    def reset(self, requests=None):
+        """
+        Reset the simulation so it can be run again.
+
+        Restores:
+        - System simulation clock.
+        - Simulation execution status.
+        - Elevator states.
+        - Scheduler assignment history.
+
+        Configuration is preserved.
+        """
+
+        # Reset requests.
+        if not requests is None:
+            for passenger in requests:
+                passenger.reset()
+
+        # Reset elevators.
+        for elevator in self.elevators:
+            elevator.reset()
+
+        # Reset scheduler.
+        self.scheduler.reset()
+
+        # Reset simulation clock.
+        self.current_time = 0
+
+        # Allow another run.
+        self.has_run = False
+
+    # --------------------------------------------------------
+    # Scheduler access
+    # --------------------------------------------------------
+
+    def get_scheduler(self):
+        """
+        Return the scheduler currently used by the system.
+
+        The scheduler is instantiated during System
+        initialization and retains a reference to System.
+
+        This method returns the existing scheduler instance,
+        not the scheduler class or a new instance.
+
+        Returns:
+            BaseScheduler:
+                The scheduler responsible for assigning
+                passenger requests to elevators.
+        """
+
+        return self.scheduler
+
     # --------------------------------------------------------
     # Elevator eligibility
     # --------------------------------------------------------
@@ -637,6 +695,12 @@ class System:
             passenger_records,
             columns=self.PASSENGER_COLUMNS
         )
+
+        # ----------------------------------------------------
+        # Reset passengers
+        # ----------------------------------------------------
+
+        self.reset(requests)
 
         # Return results to the calling script.
         #

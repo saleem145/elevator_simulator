@@ -5,20 +5,20 @@ import pytest
 from src.schedulers.base_scheduler import BaseScheduler
 
 
-# --------------------------------------------------------
+# ========================================================
 # Fixtures
-# --------------------------------------------------------
+# ========================================================
 
 @pytest.fixture
 def mock_system():
     """
     Create a mocked System containing three elevators.
 
-    BaseScheduler now receives a System instance instead
-    of an elevator collection.
+    BaseScheduler receives a System instance rather than
+    an elevator collection.
 
-    A mock is sufficient because the base scheduler
-    only stores the System reference.
+    A mock is sufficient because the base scheduler only
+    stores the System reference.
 
     Concrete subclasses may access:
       - system.elevators
@@ -28,7 +28,7 @@ def mock_system():
 
     system = Mock()
 
-    # Create three mock elevators with unique IDs.
+    # Create three mocked elevators with unique IDs.
     elevators = []
 
     for i in range(3):
@@ -45,9 +45,9 @@ def mock_system():
     return system
 
 
-# --------------------------------------------------------
+# ========================================================
 # Abstract class validation
-# --------------------------------------------------------
+# ========================================================
 
 def test_cannot_instantiate_base_scheduler(mock_system):
     """
@@ -84,9 +84,9 @@ def test_incomplete_subclass(mock_system):
         IncompleteScheduler(mock_system)
 
 
-# --------------------------------------------------------
+# ========================================================
 # Base class initialization
-# --------------------------------------------------------
+# ========================================================
 
 def test_scheduler_initialization(mock_system):
     """
@@ -150,9 +150,9 @@ def test_scheduler_empty_elevator_collection():
     assert len(scheduler.system.elevators) == 0
 
 
-# --------------------------------------------------------
+# ========================================================
 # Abstract method implementation
-# --------------------------------------------------------
+# ========================================================
 
 def test_concrete_subclass_can_be_instantiated(mock_system):
     """
@@ -217,9 +217,9 @@ def test_select_elevator_interface(mock_system):
     selected.add_waiting_passenger.assert_not_called()
 
 
-# --------------------------------------------------------
+# ========================================================
 # Inheritance behavior
-# --------------------------------------------------------
+# ========================================================
 
 def test_subclass_inherits_system_reference(mock_system):
     """
@@ -274,9 +274,9 @@ def test_scheduler_retains_system_reference(mock_system):
     assert scheduler.system.elevators[3] is new_elevator
 
 
-# --------------------------------------------------------
+# ========================================================
 # System eligibility access
-# --------------------------------------------------------
+# ========================================================
 
 def test_scheduler_can_access_eligible_elevators(mock_system):
     """
@@ -349,9 +349,9 @@ def test_scheduler_can_access_can_serve(mock_system):
     )
 
 
-# --------------------------------------------------------
+# ========================================================
 # Abstract method contract
-# --------------------------------------------------------
+# ========================================================
 
 def test_abstract_method_registration():
     """
@@ -380,3 +380,210 @@ def test_implemented_method_is_not_abstract():
             return None
 
     assert not ConcreteScheduler.__abstractmethods__
+
+
+# ========================================================
+# Scheduler reset
+# ========================================================
+
+def test_base_scheduler_reset_is_not_abstract():
+    """
+    Verify that reset() is a concrete method.
+
+    Subclasses must implement select_elevator(), but
+    they are not required to override reset().
+
+    This allows stateless schedulers to inherit the
+    default no-op implementation.
+    """
+
+    assert "reset" not in BaseScheduler.__abstractmethods__
+
+    assert "select_elevator" in BaseScheduler.__abstractmethods__
+
+
+def test_concrete_scheduler_inherits_reset(mock_system):
+    """
+    Verify that a concrete scheduler can inherit reset()
+    without implementing its own version.
+
+    Only select_elevator() must be implemented.
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def select_elevator(self, passenger):
+            return self.system.elevators[0]
+
+    scheduler = ConcreteScheduler(mock_system)
+
+    assert isinstance(scheduler, BaseScheduler)
+
+    # Verify that reset() comes directly from BaseScheduler.
+    assert scheduler.reset.__func__ is BaseScheduler.reset
+
+    # Calling reset must not raise an exception.
+    scheduler.reset()
+
+
+def test_default_reset_preserves_system_reference(mock_system):
+    """
+    Verify that the default reset() implementation does
+    not replace or modify the System reference.
+
+    The base implementation is intentionally a no-op.
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def select_elevator(self, passenger):
+            return self.system.elevators[0]
+
+    scheduler = ConcreteScheduler(mock_system)
+
+    original_system = scheduler.system
+    original_elevators = scheduler.system.elevators
+
+    scheduler.reset()
+
+    assert scheduler.system is original_system
+    assert scheduler.system.elevators is original_elevators
+
+
+def test_default_reset_preserves_scheduler_state(mock_system):
+    """
+    Verify that the default reset() implementation does
+    not modify arbitrary scheduler attributes.
+
+    This is important for stateless schedulers that
+    maintain configuration parameters but no
+    simulation-specific assignment history.
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def __init__(self, system):
+            super().__init__(system)
+
+            self.parameter = 2.5
+
+        def select_elevator(self, passenger):
+            return self.system.elevators[0]
+
+    scheduler = ConcreteScheduler(mock_system)
+
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.reset()
+
+    assert scheduler.__dict__ == original_state
+    assert scheduler.parameter == 2.5
+
+
+def test_default_reset_is_idempotent(mock_system):
+    """
+    Verify that calling the default reset() multiple
+    times has the same effect as calling it once.
+
+    The scheduler must remain usable after reset.
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def select_elevator(self, passenger):
+            return self.system.elevators[0]
+
+    scheduler = ConcreteScheduler(mock_system)
+
+    scheduler.reset()
+    scheduler.reset()
+    scheduler.reset()
+
+    assert scheduler.system is mock_system
+
+    passenger = Mock()
+
+    selected = scheduler.select_elevator(passenger)
+
+    assert selected is mock_system.elevators[0]
+
+
+def test_default_reset_does_not_modify_elevators(mock_system):
+    """
+    Verify that BaseScheduler.reset() does not reset
+    or otherwise modify elevator objects.
+
+    Elevator reset is handled separately by System.
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def select_elevator(self, passenger):
+            return self.system.elevators[0]
+
+    scheduler = ConcreteScheduler(mock_system)
+
+    scheduler.reset()
+
+    for elevator in mock_system.elevators:
+        elevator.reset.assert_not_called()
+        elevator.add_waiting_passenger.assert_not_called()
+
+
+def test_subclass_can_override_reset(mock_system):
+    """
+    Verify that a stateful scheduler can override reset()
+    to restore its own simulation-specific state.
+
+    The overridden method should preserve the System
+    reference while resetting assignment history.
+    """
+
+    class StatefulScheduler(BaseScheduler):
+
+        def __init__(self, system):
+            super().__init__(system)
+
+            self.assignment_count = 0
+
+        def select_elevator(self, passenger):
+            self.assignment_count += 1
+
+            return self.system.elevators[0]
+
+        def reset(self):
+            self.assignment_count = 0
+
+    scheduler = StatefulScheduler(mock_system)
+
+    passenger = Mock()
+
+    scheduler.select_elevator(passenger)
+    scheduler.select_elevator(passenger)
+
+    assert scheduler.assignment_count == 2
+
+    scheduler.reset()
+
+    assert scheduler.assignment_count == 0
+    assert scheduler.system is mock_system
+
+
+def test_reset_return_value(mock_system):
+    """
+    Verify that the default reset() method returns None.
+
+    Reset is a state-management operation and does not
+    produce a result.
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def select_elevator(self, passenger):
+            return self.system.elevators[0]
+
+    scheduler = ConcreteScheduler(mock_system)
+
+    result = scheduler.reset()
+
+    assert result is None

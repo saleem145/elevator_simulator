@@ -73,6 +73,20 @@ class LeastRecentlyAssignedScheduler(BaseScheduler):
             for elevator in self.system.elevators
         }
 
+
+    # --------------------------------------------------------
+    # Reset the scheduler
+    # --------------------------------------------------------
+
+    def reset(self):
+        self.assignment_count = 0
+
+        self.last_assigned = {
+            elevator.id: -1
+            for elevator in self.system.elevators
+        }
+
+
     # --------------------------------------------------------
     # Elevator selection
     # --------------------------------------------------------

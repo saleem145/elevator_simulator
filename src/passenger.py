@@ -77,6 +77,26 @@ class Passenger:
         self.pickup_time = None
         self.dropoff_time = None
 
+
+    # --------------------------------------------------------
+    # Passenger reset
+    # --------------------------------------------------------
+
+    def reset(self):
+        """
+        Reset the passenger to their initial waiting state.
+
+        Preserve:
+        - ID.
+        - Source.
+        - Destination.
+        - Request time.
+        """
+
+        self.pickup_time = None
+        self.dropoff_time = None
+
+
     # --------------------------------------------------------
     # Passenger boarding
     # --------------------------------------------------------

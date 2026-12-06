@@ -1,4 +1,3 @@
-
 from collections import deque
 
 from .passenger_collection import PassengerCollection
@@ -136,6 +135,7 @@ class Elevator:
         # Initialize elevator position and direction
         # ----------------------------------------------------
 
+        self.initial_floor = initial_floor
         self.current_floor = initial_floor
 
         # All elevators initially start stationary.
@@ -173,6 +173,32 @@ class Elevator:
 
         # Each elevator owns its own heuristic instance.
         self.heuristic = heuristic_class(self)
+
+
+    # --------------------------------------------------------
+    # Elevator reset
+    # --------------------------------------------------------
+
+    def reset(self):
+        """
+        Restore the elevator to its initial state.
+
+        Preserve:
+        - Elevator ID.
+        - Capacity.
+        - Served floors.
+        - Direction heuristic configuration.
+        """
+
+        self.current_floor = self.initial_floor
+        self.direction = self.IDLE
+
+        self.waiting_up = PassengerCollection()
+        self.waiting_down = PassengerCollection()
+
+        self.travelling_up = PassengerCollection()
+        self.travelling_down = PassengerCollection()
+
 
     # --------------------------------------------------------
     # Floor eligibility
