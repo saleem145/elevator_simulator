@@ -167,13 +167,13 @@ Requests are sorted by arrival time. Passengers with the same request time retai
 
 By default, all floors are selected uniformly.
 
-For a building with \(F\) floors, each source floor has probability:
+For a building with $F$ floors, each source floor has probability:
 
-\[
+$$
 P(\text{source}=f)=\frac{1}{F}
-\]
+$$
 
-The destination is selected uniformly from the remaining \(F-1\) floors.
+The destination is selected uniformly from the remaining $F-1$ floors.
 
 Example:
 
@@ -195,15 +195,15 @@ python -m scripts.generate_requests --passengers 1000 --floors 20 --duration 500
 
 In this example, each initial floor-selection draw uses:
 
-\[
+$$
 P(0)=0.7
-\]
+$$
 
 For every other floor:
 
-\[
+$$
 P(f)=\frac{0.3}{19},\quad f=1,\ldots,19
-\]
+$$
 
 The destination is sampled from the same distribution, conditioned on being different from the source.
 
@@ -283,7 +283,6 @@ A passenger contains:
 
 The passenger lifecycle allows the simulator to calculate:
 
-
 Waiting time:
 
 $$
@@ -307,7 +306,6 @@ Therefore:
 $$
 T_{\text{total}} = T_{\text{wait}} + T_{\text{travel}}
 $$
-
 
 ### PassengerCollection
 
@@ -462,9 +460,9 @@ $$
 
 Where:
 
-- \(S\) is the source floor.
-- \(D\) is the destination floor.
-- \(N_{\text{stops}}\) is the estimated number of distinct intermediate stops.
+- $S$ is the source floor.
+- $D$ is the destination floor.
+- $N_{\text{stops}}$ is the estimated number of distinct intermediate stops.
 
 Intermediate stops are estimated using onboard destinations and waiting passenger pickups and destinations in the requested travel direction.
 
@@ -486,9 +484,9 @@ Selects the eligible elevator with the shortest estimated total passenger journe
 
 The objective is:
 
-\[
-T_{\text{total}}=T_{\text{wait}}+T_{\text{travel}}
-\]
+$$
+T_{\text{total}} = T_{\text{wait}} + T_{\text{travel}}
+$$
 
 The implementation reuses:
 
