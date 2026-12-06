@@ -1,9 +1,10 @@
 from abc import ABC
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
 from src.schedulers.base_scheduler import BaseScheduler
+from src.schedulers.cost_based_scheduler import CostBasedScheduler
 from src.schedulers.estimated_wait_time_scheduler import (
     EstimatedWaitTimeScheduler
 )
@@ -22,16 +23,12 @@ from src.schedulers.estimated_total_time_scheduler import (
 @pytest.fixture
 def elevators():
     """
-    Create three mocked elevators with unique IDs.
+    Create three mocked elevators.
 
     Actual Elevator objects are unnecessary because
-    these tests focus on combining waiting-time and
-    travel-time estimates.
-
-    The individual estimation algorithms are tested
-    separately in their respective unit test files.
+    these tests focus on combining estimates and
+    selecting the minimum-cost eligible elevator.
     """
-
     return [
         Mock(id=0),
         Mock(id=1),
@@ -42,72 +39,43 @@ def elevators():
 @pytest.fixture
 def mock_system(elevators):
     """
-    Create a mocked System containing three elevators.
+    Create a mocked System.
 
-    By default, every elevator is eligible for every
-    passenger request.
-
-    Individual tests can override eligible_elevators()
-    to simulate zoning and express elevator restrictions.
+    All elevators are eligible by default.
+    Individual tests may override eligibility.
     """
-
     system = Mock()
-
     system.elevators = elevators
-
     system.eligible_elevators.return_value = elevators
-
+    system.current_time = 0
     return system
 
 
 @pytest.fixture
 def scheduler(mock_system):
-    """
-    Create a fresh EstimatedTotalTimeScheduler.
-
-    The constructor receives the System instance,
-    consistent with the BaseScheduler interface.
-    """
-
+    """Create a fresh total-time scheduler."""
     return EstimatedTotalTimeScheduler(mock_system)
 
 
 @pytest.fixture
 def passenger():
-    """
-    Create a mocked passenger request.
-
-    The passenger's internal attributes are not required
-    when the individual estimators are mocked.
-    """
-
+    """Create a mocked passenger request."""
     return Mock()
 
 
 # ========================================================
-# Scheduler initialization
+# Initialization and inheritance
 # ========================================================
 
 def test_initialization(scheduler, mock_system):
     """
-    Verify that the scheduler:
-      - Inherits from BaseScheduler.
-      - Inherits from both estimation schedulers.
-      - Retains the original System reference.
+    Verify that EstimatedTotalTimeScheduler inherits
+    from both estimation schedulers and CostBasedScheduler.
     """
-
     assert isinstance(scheduler, BaseScheduler)
-
-    assert isinstance(
-        scheduler,
-        EstimatedWaitTimeScheduler
-    )
-
-    assert isinstance(
-        scheduler,
-        EstimatedTravelTimeScheduler
-    )
-
+    assert isinstance(scheduler, CostBasedScheduler)
+    assert isinstance(scheduler, EstimatedWaitTimeScheduler)
+    assert isinstance(scheduler, EstimatedTravelTimeScheduler)
     assert scheduler.system is mock_system
 
 
@@ -116,17 +84,10 @@ def test_constructor_calls_base_scheduler_once(
     monkeypatch
 ):
     """
-    Verify that cooperative multiple inheritance
-    initializes BaseScheduler exactly once.
-
-    Both parent scheduler constructors use super().
-
-    Python's method resolution order ensures that
-    BaseScheduler.__init__() is reached once.
+    Verify cooperative multiple inheritance initializes
+    BaseScheduler exactly once.
     """
-
     calls = []
-
     original_init = BaseScheduler.__init__
 
     def track_init(self, system):
@@ -142,40 +103,21 @@ def test_constructor_calls_base_scheduler_once(
     scheduler = EstimatedTotalTimeScheduler(mock_system)
 
     assert calls == [mock_system]
-
     assert scheduler.system is mock_system
 
 
 def test_method_resolution_order():
     """
-    Verify the expected Python method resolution order.
+    Verify the expected method resolution order.
 
-    The scheduler inherits:
-      - Waiting-time estimation from EstimatedWaitTimeScheduler.
-      - Travel-time estimation from EstimatedTravelTimeScheduler.
-
-    Both implementations ultimately inherit BaseScheduler,
-    which itself inherits from ABC.
-
-    Expected MRO:
-
-      1. EstimatedTotalTimeScheduler
-      2. EstimatedWaitTimeScheduler
-      3. EstimatedTravelTimeScheduler
-      4. BaseScheduler
-      5. ABC
-      6. object
-
-    This ensures that the correct estimation methods
-    are inherited without duplicating their implementations.
+    CostBasedScheduler now sits between the estimation
+    schedulers and BaseScheduler.
     """
-
-    mro = EstimatedTotalTimeScheduler.__mro__
-
-    assert mro == (
+    assert EstimatedTotalTimeScheduler.__mro__ == (
         EstimatedTotalTimeScheduler,
         EstimatedWaitTimeScheduler,
         EstimatedTravelTimeScheduler,
+        CostBasedScheduler,
         BaseScheduler,
         ABC,
         object
@@ -184,14 +126,9 @@ def test_method_resolution_order():
 
 def test_inherited_estimation_methods(scheduler):
     """
-    Verify that the scheduler uses the correct inherited
-    implementations for waiting-time and travel-time
-    estimation.
-
-    This test checks the method definitions rather
-    than executing their internal algorithms.
+    Verify that waiting-time and travel-time estimation
+    are inherited from the correct parent classes.
     """
-
     assert (
         scheduler.estimate_wait_time.__func__
         is EstimatedWaitTimeScheduler.estimate_wait_time
@@ -210,6 +147,41 @@ def test_inherited_estimation_methods(scheduler):
     assert (
         scheduler.estimate_stops.__func__
         is EstimatedTravelTimeScheduler.estimate_stops
+    )
+
+
+def test_inherits_shared_elevator_selection(scheduler):
+    """
+    Verify that select_elevator() comes from
+    CostBasedScheduler rather than being duplicated.
+    """
+    assert (
+        scheduler.select_elevator.__func__
+        is CostBasedScheduler.select_elevator
+    )
+
+
+def test_total_time_cost_is_concrete_override(scheduler):
+    """
+    Verify that EstimatedTotalTimeScheduler implements
+    its own cost() method.
+
+    Without this override, Python would inherit
+    EstimatedWaitTimeScheduler.cost() first.
+    """
+    assert (
+        scheduler.cost.__func__
+        is EstimatedTotalTimeScheduler.cost
+    )
+
+    assert (
+        scheduler.cost.__func__
+        is not EstimatedWaitTimeScheduler.cost
+    )
+
+    assert (
+        scheduler.cost.__func__
+        is not EstimatedTravelTimeScheduler.cost
     )
 
 
@@ -239,24 +211,11 @@ def test_estimate_total_time(
     expected
 ):
     """
-    Verify that total time is calculated as:
-
-        total_time = waiting_time + travel_time
-
-    Test:
-      - Zero waiting time.
-      - Zero travel time.
-      - Positive integer estimates.
-      - Floating-point estimates.
-      - Large estimates.
-
-    The individual estimation methods are mocked so
-    this test isolates the combination logic.
+    Verify that total time equals waiting time plus
+    travel time for different numeric inputs.
     """
-
     elevator = elevators[0]
 
-    # Replace inherited estimators with known values.
     mock_wait = Mock(return_value=waiting_time)
     mock_travel = Mock(return_value=travel_time)
 
@@ -279,8 +238,6 @@ def test_estimate_total_time(
 
     assert result == expected
 
-    # Verify that both estimators received the correct
-    # elevator and passenger objects.
     mock_wait.assert_called_once_with(
         elevator,
         passenger
@@ -299,12 +256,8 @@ def test_estimate_total_time_calls_both_estimators(
     monkeypatch
 ):
     """
-    Verify that estimate_total_time() invokes both
-    estimation methods exactly once.
-
-    This prevents accidental double-counting.
+    Verify that each estimator is called exactly once.
     """
-
     elevator = elevators[0]
 
     mock_wait = Mock(return_value=8)
@@ -322,12 +275,10 @@ def test_estimate_total_time_calls_both_estimators(
         mock_travel
     )
 
-    result = scheduler.estimate_total_time(
+    assert scheduler.estimate_total_time(
         elevator,
         passenger
-    )
-
-    assert result == 23
+    ) == 23
 
     mock_wait.assert_called_once_with(
         elevator,
@@ -347,22 +298,17 @@ def test_estimate_total_time_uses_same_passenger(
     monkeypatch
 ):
     """
-    Verify that both inherited estimators receive
-    the same passenger object.
-
-    The scheduler must not copy or modify the passenger.
+    Verify that both estimators receive the same
+    elevator and passenger objects.
     """
-
-    elevator = elevators[0]
-
     received = []
 
-    def estimate_wait(e, p):
-        received.append(("wait", e, p))
+    def estimate_wait(elevator, request):
+        received.append(("wait", elevator, request))
         return 5
 
-    def estimate_travel(e, p):
-        received.append(("travel", e, p))
+    def estimate_travel(elevator, request):
+        received.append(("travel", elevator, request))
         return 10
 
     monkeypatch.setattr(
@@ -377,17 +323,93 @@ def test_estimate_total_time_uses_same_passenger(
         estimate_travel
     )
 
-    result = scheduler.estimate_total_time(
-        elevator,
+    assert scheduler.estimate_total_time(
+        elevators[0],
+        passenger
+    ) == 15
+
+    assert received == [
+        ("wait", elevators[0], passenger),
+        ("travel", elevators[0], passenger),
+    ]
+
+
+# ========================================================
+# Cost function
+# ========================================================
+
+@pytest.mark.parametrize(
+    "estimated_total",
+    [0, 7, 15.5, 100]
+)
+def test_cost_delegates_to_estimate_total_time(
+    scheduler,
+    elevators,
+    passenger,
+    monkeypatch,
+    estimated_total
+):
+    """
+    Verify that cost() returns the result of
+    estimate_total_time() without modifying it.
+    """
+    estimate = Mock(return_value=estimated_total)
+
+    monkeypatch.setattr(
+        scheduler,
+        "estimate_total_time",
+        estimate
+    )
+
+    result = scheduler.cost(
+        elevators[1],
         passenger
     )
 
-    assert result == 15
+    assert result == estimated_total
 
-    assert received == [
-        ("wait", elevator, passenger),
-        ("travel", elevator, passenger)
-    ]
+    estimate.assert_called_once_with(
+        elevators[1],
+        passenger
+    )
+
+
+def test_selection_uses_concrete_total_time_cost(
+    scheduler,
+    elevators,
+    passenger,
+    monkeypatch
+):
+    """
+    Verify that CostBasedScheduler.select_elevator()
+    dispatches to EstimatedTotalTimeScheduler.cost().
+    """
+    costs = {
+        0: 8,
+        1: 2,
+        2: 5,
+    }
+
+    mock_cost = Mock(
+        side_effect=lambda e, p: costs[e.id]
+    )
+
+    monkeypatch.setattr(
+        scheduler,
+        "cost",
+        mock_cost
+    )
+
+    selected = scheduler.select_elevator(passenger)
+
+    assert selected is elevators[1]
+    assert mock_cost.call_count == 3
+
+    for elevator in elevators:
+        mock_cost.assert_any_call(
+            elevator,
+            passenger
+        )
 
 
 # ========================================================
@@ -401,31 +423,24 @@ def test_select_elevator_minimum_total_time(
     monkeypatch
 ):
     """
-    Verify that the scheduler selects the elevator
-    with the smallest combined waiting and travel time.
+    Verify minimum total-time selection.
 
-    Elevator 0:
-        Wait = 2, Travel = 20, Total = 22
-
-    Elevator 1:
-        Wait = 8, Travel = 10, Total = 18
-
-    Elevator 2:
-        Wait = 5, Travel = 15, Total = 20
+    Elevator 0: Wait 2, Travel 20, Total 22
+    Elevator 1: Wait 8, Travel 10, Total 18
+    Elevator 2: Wait 5, Travel 15, Total 20
 
     Elevator 1 should be selected.
     """
-
     waiting_times = {
         0: 2,
         1: 8,
-        2: 5
+        2: 5,
     }
 
     travel_times = {
         0: 20,
         1: 10,
-        2: 15
+        2: 15,
     }
 
     monkeypatch.setattr(
@@ -440,9 +455,9 @@ def test_select_elevator_minimum_total_time(
         lambda e, p: travel_times[e.id]
     )
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[1]
+    assert scheduler.select_elevator(
+        passenger
+    ) is elevators[1]
 
 
 def test_wait_time_alone_does_not_determine_selection(
@@ -452,31 +467,19 @@ def test_wait_time_alone_does_not_determine_selection(
     monkeypatch
 ):
     """
-    Verify that the scheduler does not simply select
-    the elevator with the smallest waiting time.
-
-    Elevator 0:
-        Wait = 1, Travel = 30, Total = 31
-
-    Elevator 1:
-        Wait = 10, Travel = 5, Total = 15
-
-    Elevator 2:
-        Wait = 8, Travel = 15, Total = 23
-
-    Elevator 1 should win despite its longer wait.
+    Verify that the smallest waiting time does not
+    necessarily produce the smallest total time.
     """
-
     waiting_times = {
         0: 1,
         1: 10,
-        2: 8
+        2: 8,
     }
 
     travel_times = {
         0: 30,
         1: 5,
-        2: 15
+        2: 15,
     }
 
     monkeypatch.setattr(
@@ -491,7 +494,9 @@ def test_wait_time_alone_does_not_determine_selection(
         lambda e, p: travel_times[e.id]
     )
 
-    assert scheduler.select_elevator(passenger) is elevators[1]
+    assert scheduler.select_elevator(
+        passenger
+    ) is elevators[1]
 
 
 def test_travel_time_alone_does_not_determine_selection(
@@ -501,31 +506,19 @@ def test_travel_time_alone_does_not_determine_selection(
     monkeypatch
 ):
     """
-    Verify that the scheduler does not simply select
-    the elevator with the shortest travel time.
-
-    Elevator 0:
-        Wait = 20, Travel = 5, Total = 25
-
-    Elevator 1:
-        Wait = 2, Travel = 12, Total = 14
-
-    Elevator 2:
-        Wait = 10, Travel = 10, Total = 20
-
-    Elevator 1 should win despite its longer travel time.
+    Verify that the smallest travel time does not
+    necessarily produce the smallest total time.
     """
-
     waiting_times = {
         0: 20,
         1: 2,
-        2: 10
+        2: 10,
     }
 
     travel_times = {
         0: 5,
         1: 12,
-        2: 10
+        2: 10,
     }
 
     monkeypatch.setattr(
@@ -540,7 +533,9 @@ def test_travel_time_alone_does_not_determine_selection(
         lambda e, p: travel_times[e.id]
     )
 
-    assert scheduler.select_elevator(passenger) is elevators[1]
+    assert scheduler.select_elevator(
+        passenger
+    ) is elevators[1]
 
 
 # ========================================================
@@ -556,28 +551,25 @@ def test_select_only_eligible_elevator(
 ):
     """
     Verify that the only eligible elevator is selected,
-    regardless of its estimated total time.
-
-    This is important for zoned and express elevators.
+    regardless of its estimated cost.
     """
-
     mock_system.eligible_elevators.return_value = [
         elevators[2]
     ]
 
-    mock_total = Mock(return_value=100)
+    estimate = Mock(return_value=100)
 
     monkeypatch.setattr(
         scheduler,
         "estimate_total_time",
-        mock_total
+        estimate
     )
 
     selected = scheduler.select_elevator(passenger)
 
     assert selected is elevators[2]
 
-    mock_total.assert_called_once_with(
+    estimate.assert_called_once_with(
         elevators[2],
         passenger
     )
@@ -595,13 +587,9 @@ def test_ineligible_elevator_not_evaluated(
     monkeypatch
 ):
     """
-    Verify that the scheduler evaluates only eligible
-    elevators.
-
-    An ineligible elevator must not influence selection,
-    even if it would have a shorter estimated time.
+    Verify that the cost function is evaluated only
+    for eligible elevators.
     """
-
     mock_system.eligible_elevators.return_value = [
         elevators[0],
         elevators[2]
@@ -609,14 +597,14 @@ def test_ineligible_elevator_not_evaluated(
 
     evaluated = []
 
-    estimates = {
+    costs = {
         0: 20,
-        2: 10
+        2: 10,
     }
 
     def estimate(elevator, request):
         evaluated.append(elevator.id)
-        return estimates[elevator.id]
+        return costs[elevator.id]
 
     monkeypatch.setattr(
         scheduler,
@@ -627,7 +615,6 @@ def test_ineligible_elevator_not_evaluated(
     selected = scheduler.select_elevator(passenger)
 
     assert selected is elevators[2]
-
     assert evaluated == [0, 2]
 
 
@@ -640,11 +627,7 @@ def test_eligibility_changes_between_requests(
     """
     Verify that eligible elevators are retrieved
     separately for each passenger request.
-
-    Different passenger journeys may have different
-    eligible elevator sets.
     """
-
     passengers = [
         Mock(id="P1"),
         Mock(id="P2"),
@@ -654,7 +637,7 @@ def test_eligibility_changes_between_requests(
     mock_system.eligible_elevators.side_effect = [
         [elevators[0]],
         [elevators[2]],
-        [elevators[1]]
+        [elevators[1]],
     ]
 
     monkeypatch.setattr(
@@ -671,7 +654,7 @@ def test_eligibility_changes_between_requests(
     assert selected == [
         elevators[0],
         elevators[2],
-        elevators[1]
+        elevators[1],
     ]
 
     assert mock_system.eligible_elevators.call_count == 3
@@ -688,19 +671,18 @@ def test_select_first_elevator_on_tie(
     monkeypatch
 ):
     """
-    Verify that the first eligible elevator is selected
-    when all elevators have equal estimated total times.
+    Verify that equal costs select the first
+    eligible elevator.
     """
-
     monkeypatch.setattr(
         scheduler,
         "estimate_total_time",
         lambda e, p: 20
     )
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[0]
+    assert scheduler.select_elevator(
+        passenger
+    ) is elevators[0]
 
 
 def test_tie_uses_eligible_list_order(
@@ -711,16 +693,13 @@ def test_tie_uses_eligible_list_order(
     monkeypatch
 ):
     """
-    Verify that ties are resolved using the order
-    returned by System.eligible_elevators().
-
-    The scheduler does not reorder the eligible list.
+    Verify that tie-breaking follows the order returned
+    by System.eligible_elevators().
     """
-
     mock_system.eligible_elevators.return_value = [
         elevators[2],
         elevators[0],
-        elevators[1]
+        elevators[1],
     ]
 
     monkeypatch.setattr(
@@ -729,9 +708,9 @@ def test_tie_uses_eligible_list_order(
         lambda e, p: 15
     )
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[2]
+    assert scheduler.select_elevator(
+        passenger
+    ) is elevators[2]
 
 
 # ========================================================
@@ -744,12 +723,9 @@ def test_no_eligible_elevators(
     passenger
 ):
     """
-    Verify that the scheduler raises ValueError when
-    no elevator can serve the passenger.
-
-    This covers the explicit error branch.
+    Verify that the shared selection method raises
+    ValueError when no elevators are eligible.
     """
-
     mock_system.eligible_elevators.return_value = []
 
     with pytest.raises(
@@ -761,12 +737,9 @@ def test_no_eligible_elevators(
 
 def test_empty_system():
     """
-    Verify that selection fails when a mocked System
-    contains no elevators.
-
-    The real System constructor prevents this condition.
+    Verify that selection fails for an empty
+    mocked System.
     """
-
     system = Mock()
     system.elevators = []
     system.eligible_elevators.return_value = []
@@ -791,12 +764,9 @@ def test_scheduler_does_not_register_passenger(
     monkeypatch
 ):
     """
-    Verify that the scheduler only selects an elevator.
-
-    System remains responsible for registering the
-    passenger with the selected elevator.
+    Verify that selection does not register passengers
+    with any elevator.
     """
-
     monkeypatch.setattr(
         scheduler,
         "estimate_total_time",
@@ -818,12 +788,9 @@ def test_scheduler_does_not_modify_elevator_state(
     monkeypatch
 ):
     """
-    Verify that elevator position and direction
-    remain unchanged during selection.
-
-    Estimation should inspect state, not modify it.
+    Verify that elevator position and direction remain
+    unchanged during selection.
     """
-
     for i, elevator in enumerate(elevators):
         elevator.current_floor = i * 10
         elevator.direction = 0
@@ -858,14 +825,9 @@ def test_repeated_selection_same_state(
     monkeypatch
 ):
     """
-    Verify that repeated selections produce the
-    same result when elevator state is unchanged.
-
-    Unlike round robin and least-recently-assigned
-    scheduling, this scheduler maintains no
-    assignment history.
+    Verify that unchanged elevator state produces
+    the same selection on repeated calls.
     """
-
     monkeypatch.setattr(
         scheduler,
         "estimate_total_time",
@@ -887,17 +849,13 @@ def test_independent_scheduler_instances(
     monkeypatch
 ):
     """
-    Verify that two scheduler instances are independent.
-
-    Both retain the same System reference but have
-    separate object identities.
+    Verify that separate scheduler instances produce
+    identical results given identical state.
     """
-
     scheduler1 = EstimatedTotalTimeScheduler(mock_system)
     scheduler2 = EstimatedTotalTimeScheduler(mock_system)
 
     assert scheduler1 is not scheduler2
-
     assert scheduler1.system is mock_system
     assert scheduler2.system is mock_system
 
@@ -907,8 +865,13 @@ def test_independent_scheduler_instances(
         lambda self, e, p: e.id
     )
 
-    assert scheduler1.select_elevator(passenger) is elevators[0]
-    assert scheduler2.select_elevator(passenger) is elevators[0]
+    assert scheduler1.select_elevator(
+        passenger
+    ) is elevators[0]
+
+    assert scheduler2.select_elevator(
+        passenger
+    ) is elevators[0]
 
 
 # ========================================================
@@ -922,10 +885,9 @@ def test_passenger_forwarded_to_eligibility(
     monkeypatch
 ):
     """
-    Verify that the original passenger object is passed
-    to System.eligible_elevators().
+    Verify that the original passenger object is
+    forwarded to System.eligible_elevators().
     """
-
     monkeypatch.setattr(
         scheduler,
         "estimate_total_time",
@@ -946,10 +908,9 @@ def test_scheduler_returns_original_elevator(
     monkeypatch
 ):
     """
-    Verify that the scheduler returns the original
-    Elevator object, not a copy or an ID.
+    Verify that selection returns the original
+    Elevator object rather than a copy.
     """
-
     monkeypatch.setattr(
         scheduler,
         "estimate_total_time",
@@ -966,8 +927,44 @@ def test_scheduler_retains_system_reference(
     mock_system
 ):
     """
-    Verify that the original System reference is retained
-    through cooperative multiple inheritance.
+    Verify that the scheduler retains its original
+    System reference.
     """
+    assert scheduler.system is mock_system
+
+
+# ========================================================
+# Reset behavior
+# ========================================================
+
+def test_reset_preserves_scheduler_configuration(
+    scheduler,
+    mock_system
+):
+    """
+    Verify that the inherited reset() method preserves
+    the System reference and scheduler state.
+
+    EstimatedTotalTimeScheduler does not maintain
+    assignment history.
+    """
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.reset()
 
     assert scheduler.system is mock_system
+    assert scheduler.__dict__ == original_state
+
+
+def test_reset_is_idempotent(scheduler):
+    """
+    Verify that repeated resets leave the scheduler
+    in the same state.
+    """
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.reset()
+    scheduler.reset()
+    scheduler.reset()
+
+    assert scheduler.__dict__ == original_state

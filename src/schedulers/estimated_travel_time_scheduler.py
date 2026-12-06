@@ -1,7 +1,7 @@
-from .base_scheduler import BaseScheduler
+from .cost_based_scheduler import CostBasedScheduler
 
 
-class EstimatedTravelTimeScheduler(BaseScheduler):
+class EstimatedTravelTimeScheduler(CostBasedScheduler):
     """
     Select the eligible elevator with the shortest
     estimated passenger travel time.
@@ -86,25 +86,12 @@ class EstimatedTravelTimeScheduler(BaseScheduler):
             passenger
         )
 
-    def select_elevator(self, passenger):
+    # --------------------------------------------------------
+    # Cost Function
+    # --------------------------------------------------------
+
+    def cost(self, elevator, passenger):
         """
-        Select the eligible elevator with the smallest
-        estimated travel time.
-
-        Ties are resolved by eligible elevator order.
+        Cost function is estimate_travel_time
         """
-
-        eligible = self.system.eligible_elevators(passenger)
-
-        if not eligible:
-            raise ValueError(
-                "No eligible elevators available"
-            )
-
-        return min(
-            eligible,
-            key=lambda elevator: self.estimate_travel_time(
-                elevator,
-                passenger
-            )
-        )
+        return self.estimate_travel_time(elevator, passenger)

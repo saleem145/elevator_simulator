@@ -20,6 +20,8 @@ class EstimatedTotalTimeScheduler(
     Travel time is calculated using the implementation
     provided by EstimatedTravelTimeScheduler.
 
+    Elevator selection is inherited from CostBasedScheduler.
+
     The scheduler supports:
       - Identical elevators.
       - Zoned elevators.
@@ -33,27 +35,6 @@ class EstimatedTotalTimeScheduler(
     This scheduler does not modify elevator state.
     System remains responsible for passenger registration.
     """
-
-    # --------------------------------------------------------
-    # Initialization
-    # --------------------------------------------------------
-
-    def __init__(self, system):
-        """
-        Initialize the estimated total-time scheduler.
-
-        Args:
-            system:
-                System instance managing the elevators.
-
-        Both parent schedulers inherit from BaseScheduler.
-
-        Python's method resolution order ensures that
-        BaseScheduler.__init__() is called only once
-        because both parents use cooperative super().
-        """
-
-        super().__init__(system)
 
     # --------------------------------------------------------
     # Estimate total passenger time
@@ -77,6 +58,17 @@ class EstimatedTotalTimeScheduler(
 
         Returns:
             Estimated total passenger time.
+
+        Notes:
+            Waiting-time estimation accounts for elevator
+            position and direction.
+
+            Travel-time estimation accounts for direct
+            travel distance and estimated intermediate stops.
+
+            Both estimates are approximate and do not
+            explicitly simulate future passenger requests
+            or capacity constraints.
         """
 
         # ----------------------------------------------------
@@ -111,56 +103,33 @@ class EstimatedTotalTimeScheduler(
         return waiting_time + travel_time
 
     # --------------------------------------------------------
-    # Elevator selection
+    # Cost function
     # --------------------------------------------------------
 
-    def select_elevator(self, passenger):
+    def cost(self, elevator, passenger):
         """
-        Select the eligible elevator with the smallest
-        estimated total passenger time.
+        Calculate the estimated total passenger-time cost.
 
-        Eligibility is determined by System.
+        This method overrides the cost() implementations
+        inherited from EstimatedWaitTimeScheduler and
+        EstimatedTravelTimeScheduler.
 
-        Ties are resolved using the order of elevators
-        returned by System.eligible_elevators().
+        The shared CostBasedScheduler.select_elevator()
+        method calls this function for each eligible
+        elevator and selects the minimum-cost elevator.
 
         Args:
+            elevator:
+                Elevator being evaluated.
+
             passenger:
                 Passenger requesting transportation.
 
         Returns:
-            Selected Elevator object.
-
-        Raises:
-            ValueError:
-                If no eligible elevator exists.
+            Estimated waiting time plus travel time.
         """
 
-        # ----------------------------------------------------
-        # Retrieve eligible elevators
-        # ----------------------------------------------------
-
-        eligible = self.system.eligible_elevators(passenger)
-
-        # ----------------------------------------------------
-        # Validate eligibility
-        # ----------------------------------------------------
-
-        if not eligible:
-            raise ValueError(
-                "No eligible elevators available"
-            )
-
-        # ----------------------------------------------------
-        # Select elevator minimizing total time
-        # ----------------------------------------------------
-
-        return min(
-            eligible,
-            key=lambda elevator: (
-                self.estimate_total_time(
-                    elevator,
-                    passenger
-                )
-            )
+        return self.estimate_total_time(
+            elevator,
+            passenger
         )

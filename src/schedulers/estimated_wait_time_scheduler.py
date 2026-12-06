@@ -1,7 +1,7 @@
-from .base_scheduler import BaseScheduler
+from .cost_based_scheduler import CostBasedScheduler
 
 
-class EstimatedWaitTimeScheduler(BaseScheduler):
+class EstimatedWaitTimeScheduler(CostBasedScheduler):
     """
     Assign passengers to the eligible elevator with the
     smallest estimated pickup waiting time.
@@ -251,80 +251,11 @@ class EstimatedWaitTimeScheduler(BaseScheduler):
         )
 
     # --------------------------------------------------------
-    # Elevator selection
+    # Cost Function
     # --------------------------------------------------------
 
-    def select_elevator(self, passenger):
+    def cost(self, elevator, passenger):
         """
-        Select the eligible elevator with the smallest
-        estimated passenger pickup waiting time.
-
-        Eligibility is determined by System.
-
-        An elevator is eligible only if it can transport
-        the passenger directly from source to destination
-        without requiring a transfer.
-
-        Args:
-            passenger:
-                Passenger requesting transportation.
-
-        Returns:
-            The eligible Elevator object with the smallest
-            estimated pickup waiting time.
-
-        Ties are resolved by choosing the first eligible
-        elevator in System's elevator collection.
-
-        Raises:
-            ValueError:
-                If no elevator can serve the passenger.
+        Cost function is estimate_wait_time
         """
-
-        # ----------------------------------------------------
-        # Retrieve eligible elevators
-        # ----------------------------------------------------
-
-        # System determines which elevators can transport
-        # the passenger without requiring a transfer.
-        #
-        # This allows the scheduler to support:
-        #   - Identical elevators.
-        #   - Zoned elevators.
-        #   - Express elevators.
-        #   - Hybrid elevator configurations.
-        eligible = self.system.eligible_elevators(passenger)
-
-        # ----------------------------------------------------
-        # Validate eligibility
-        # ----------------------------------------------------
-
-        # If no elevator can serve both the source and
-        # destination, the journey cannot be assigned.
-        if not eligible:
-
-            raise ValueError(
-                "No eligible elevators available"
-            )
-
-        # ----------------------------------------------------
-        # Select elevator with minimum estimated wait
-        # ----------------------------------------------------
-
-        # Evaluate the estimated pickup waiting time
-        # for every eligible elevator.
-        #
-        # min() selects the first eligible elevator
-        # when multiple elevators have equal estimates.
-        #
-        # This method only selects an elevator.
-        # System.assign_elevator() registers the passenger.
-        return min(
-            eligible,
-            key=lambda elevator: (
-                self.estimate_wait_time(
-                    elevator,
-                    passenger
-                )
-            )
-        )
+        return self.estimate_wait_time(elevator, passenger)
