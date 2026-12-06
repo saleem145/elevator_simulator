@@ -235,52 +235,6 @@ elevator_dfs, passenger_df = system.run(requests)
 
 Update weights with `scheduler.set_weights([1.0, 2.0])`. The weighted scheduler propagates System attachment and reset calls to its components. The standard CLI accepts a single registered scheduler name; configure weighted combinations through the Python API.
 
-## Experiment: mean versus maximum wait
-
-You can compare different scheduler weights using the *same* request set and initial elevator configuration. Run each experiment from a reset state. `System.run()` is a one-run operation; use `system.reset(requests)` before another run, as appropriate for your workflow.
-
-```python
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-
-# Assumes `system`, `scheduler`, and `requests` were created above.
-results = []
-for weight in np.linspace(0, 10, 51):
-    scheduler.set_weights([1.0, float(weight)])
-    system.reset(requests)
-    _, passenger_df = system.run(requests)
-    waits = passenger_df['wait_time'].dropna()
-    results.append({
-        'weight': float(weight),
-        'mean_wait': float(waits.mean()),
-        'max_wait': float(waits.max()),
-    })
-
-results_df = pd.DataFrame(results)
-results_df.to_csv('data/weight_sweep.csv', index=False)
-
-scatter = plt.scatter(
-    results_df['mean_wait'], results_df['max_wait'],
-    c=results_df['weight'], cmap='viridis'
-)
-plt.xlabel('Mean waiting time (steps)')
-plt.ylabel('Maximum waiting time (steps)')
-plt.colorbar(scatter, label='Maximum-wait component weight')
-plt.grid(alpha=0.3)
-plt.show()
-```
-
-This is a parameter sweep, not a guarantee of finding a global optimum. A configuration is Pareto-dominated when another has no higher mean or maximum wait and is strictly better in at least one of them. A weighted objective for *selecting among observed outcomes* can be defined separately from the scheduler's own cost:
-
-$$
-J_{\lambda}=\lambda\frac{\overline{W}}{W_{\mathrm{mean,ref}}}
-+(1-\lambda)\frac{W_{\max}}{W_{\mathrm{max,ref}}},
-\qquad 0\le\lambda\le1,
-$$
-
-where both reference values must be positive and held fixed across experiments. The parameter `lambda` expresses the relative importance of the two **measured** outcomes; it is distinct from the component scheduler weights.
-
 ## Direction heuristics and elevator configurations
 
 Available direction heuristics are `nearest_request_heuristic` and `longest_waiting_passenger_heuristic`. Specify one using `--heuristic` on the simulation CLI. The former chooses movement based on nearby outstanding requests; the latter prioritizes the longest-waiting request according to its implementation.
