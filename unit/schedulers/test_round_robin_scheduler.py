@@ -1,4 +1,3 @@
-
 from unittest.mock import Mock
 
 import pytest
@@ -48,10 +47,12 @@ def scheduler(mock_system):
     """
     Create a fresh RoundRobinScheduler for each test.
 
-    The scheduler starts at index zero and receives
-    the System instance rather than an elevator list.
+    System is attached after construction using
+    set_system(), following the new scheduler lifecycle.
     """
-    return RoundRobinScheduler(mock_system)
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(mock_system)
+    return scheduler
 
 
 @pytest.fixture
@@ -83,8 +84,7 @@ def test_initialization(scheduler, mock_system):
 
 def test_initialization_single_elevator():
     """
-    Verify that the scheduler can be initialized
-    with a System containing one elevator.
+    Verify initialization with a single-elevator System.
     """
     elevator = Mock(id=0)
 
@@ -92,7 +92,8 @@ def test_initialization_single_elevator():
     system.elevators = [elevator]
     system.eligible_elevators.return_value = [elevator]
 
-    scheduler = RoundRobinScheduler(system)
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(system)
 
     assert scheduler.system is system
     assert scheduler.next_elevator == 0
@@ -100,19 +101,20 @@ def test_initialization_single_elevator():
 
 def test_initialization_empty_elevators():
     """
-    Verify that the scheduler constructor does not
-    independently validate elevator counts.
+    Verify that the scheduler does not independently
+    validate elevator counts.
 
     System normally rejects an empty elevator collection.
 
-    If no eligible elevators are available, selection
-    must raise ValueError.
+    Selection must raise ValueError if no elevators
+    are eligible.
     """
     system = Mock()
     system.elevators = []
     system.eligible_elevators.return_value = []
 
-    scheduler = RoundRobinScheduler(system)
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(system)
 
     assert scheduler.next_elevator == 0
 
@@ -124,12 +126,111 @@ def test_initialization_empty_elevators():
 
 
 # ========================================================
+# Deferred System attachment
+# ========================================================
+
+def test_constructor_starts_without_system():
+    """
+    Verify that the scheduler can be constructed
+    independently of System.
+    """
+    scheduler = RoundRobinScheduler()
+
+    assert scheduler.system is None
+    assert scheduler.next_elevator == 0
+
+
+def test_set_system_attaches_reference(mock_system):
+    """
+    Verify that set_system() stores the exact System
+    instance supplied by the caller.
+    """
+    scheduler = RoundRobinScheduler()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+    assert scheduler.next_elevator == 0
+
+
+def test_set_system_rejects_none():
+    """
+    Verify that None cannot be attached as System.
+    """
+    scheduler = RoundRobinScheduler()
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        scheduler.set_system(None)
+
+    assert scheduler.system is None
+
+
+def test_set_system_rejects_different_system(mock_system):
+    """
+    Verify that a scheduler cannot be attached
+    to two different System instances.
+    """
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(mock_system)
+
+    other_system = Mock()
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        scheduler.set_system(other_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_same_system_is_idempotent(mock_system):
+    """
+    Reattaching the same System must preserve
+    the current round-robin position.
+    """
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(mock_system)
+
+    scheduler.next_elevator = 2
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+    assert scheduler.next_elevator == 2
+
+
+def test_selection_after_deferred_attachment(
+    mock_system,
+    elevators,
+    passenger
+):
+    """
+    Verify that a scheduler becomes operational
+    after System attachment.
+    """
+    scheduler = RoundRobinScheduler()
+
+    assert scheduler.system is None
+
+    scheduler.set_system(mock_system)
+
+    selected = scheduler.select_elevator(passenger)
+
+    assert selected is elevators[0]
+    assert scheduler.next_elevator == 1
+
+
+# ========================================================
 # Basic elevator selection
 # ========================================================
 
 def test_select_first_elevator(scheduler, elevators, passenger):
     """
-    Verify that the first request selects elevator zero
+    The first request selects elevator zero
     when all elevators are eligible.
     """
     selected = scheduler.select_elevator(passenger)
@@ -140,8 +241,7 @@ def test_select_first_elevator(scheduler, elevators, passenger):
 
 def test_select_second_elevator(scheduler, elevators, passenger):
     """
-    Verify that consecutive requests select successive
-    eligible elevators.
+    Consecutive requests select successive elevators.
     """
     first = scheduler.select_elevator(passenger)
     second = scheduler.select_elevator(passenger)
@@ -153,8 +253,8 @@ def test_select_second_elevator(scheduler, elevators, passenger):
 
 def test_select_all_elevators(scheduler, elevators, passenger):
     """
-    Verify that every elevator is selected exactly once
-    during a complete cycle when all are eligible.
+    Every elevator is selected exactly once during
+    a complete rotation when all are eligible.
     """
     selected = [
         scheduler.select_elevator(passenger)
@@ -171,8 +271,7 @@ def test_select_all_elevators(scheduler, elevators, passenger):
 
 def test_round_robin_wraparound(scheduler, elevators, passenger):
     """
-    Verify that the scheduler wraps back to elevator zero
-    after selecting the final elevator.
+    Verify that selection wraps back to elevator zero.
 
     Expected sequence:
         0 -> 1 -> 2 -> 0 -> 1 -> 2
@@ -207,10 +306,10 @@ def test_round_robin_wraparound(scheduler, elevators, passenger):
 def test_round_robin_sequence(num_elevators, num_requests):
     """
     Verify sequential selection and wraparound for
-    different elevator counts.
+    different numbers of elevators.
 
-    When all elevators are eligible, request i should
-    select elevator i % num_elevators.
+    When all elevators are eligible, request i
+    selects elevator i % num_elevators.
     """
     elevators = [
         Mock(id=i)
@@ -221,7 +320,8 @@ def test_round_robin_sequence(num_elevators, num_requests):
     system.elevators = elevators
     system.eligible_elevators.return_value = elevators
 
-    scheduler = RoundRobinScheduler(system)
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(system)
 
     selected_ids = [
         scheduler.select_elevator(Mock()).id
@@ -273,8 +373,8 @@ def test_skip_multiple_ineligible_elevators(
     passenger
 ):
     """
-    Verify that the scheduler can skip multiple
-    consecutive ineligible elevators.
+    Verify that multiple consecutive ineligible
+    elevators are skipped.
 
     Only elevator 2 is eligible.
     """
@@ -295,8 +395,7 @@ def test_wraparound_when_searching_for_eligible_elevator(
     passenger
 ):
     """
-    Verify that eligibility searching wraps around
-    the elevator collection.
+    Verify that eligibility searching wraps around.
 
     Start at index 2, but only elevator 0 is eligible.
     """
@@ -319,11 +418,11 @@ def test_only_one_eligible_elevator(
     passenger
 ):
     """
-    Verify that repeated requests select the same
-    elevator when it is the only eligible elevator.
+    Repeated requests select the same elevator
+    when it is the only eligible elevator.
 
-    The round-robin index must still advance to the
-    position following the selected elevator.
+    The index still advances to the position
+    following the selected elevator.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[1]
@@ -344,18 +443,16 @@ def test_changing_eligibility(
 ):
     """
     Verify that eligibility is evaluated separately
-    for each passenger request.
+    for each request.
 
     This simulates passengers travelling between
-    different zones of the building.
+    different elevator zones.
     """
-    # Request 1: All elevators are eligible.
     mock_system.eligible_elevators.return_value = elevators
 
     assert scheduler.select_elevator(passenger) is elevators[0]
     assert scheduler.next_elevator == 1
 
-    # Request 2: Only elevator 2 is eligible.
     mock_system.eligible_elevators.return_value = [
         elevators[2]
     ]
@@ -363,7 +460,6 @@ def test_changing_eligibility(
     assert scheduler.select_elevator(passenger) is elevators[2]
     assert scheduler.next_elevator == 0
 
-    # Request 3: Elevators 0 and 1 are eligible.
     mock_system.eligible_elevators.return_value = [
         elevators[0],
         elevators[1]
@@ -372,7 +468,6 @@ def test_changing_eligibility(
     assert scheduler.select_elevator(passenger) is elevators[0]
     assert scheduler.next_elevator == 1
 
-    # Request 4: All elevators are eligible again.
     mock_system.eligible_elevators.return_value = elevators
 
     assert scheduler.select_elevator(passenger) is elevators[1]
@@ -386,10 +481,8 @@ def test_eligible_list_order_does_not_change_rotation(
     passenger
 ):
     """
-    Verify that selection follows System.elevators order,
-    not the ordering of eligible_elevators().
-
-    This preserves a consistent global rotation.
+    Selection follows System.elevators order rather
+    than eligible_elevators() ordering.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[2],
@@ -411,8 +504,7 @@ def test_no_eligible_elevators(
     """
     Verify that an unsupported journey raises ValueError.
 
-    The scheduler index must remain unchanged because
-    no assignment was made.
+    The round-robin index must remain unchanged.
     """
     mock_system.eligible_elevators.return_value = []
 
@@ -432,8 +524,8 @@ def test_no_eligible_elevators_after_previous_assignment(
     passenger
 ):
     """
-    Verify that a failed assignment does not reset
-    the round-robin position.
+    Verify that a failed assignment preserves
+    the current round-robin position.
     """
     scheduler.select_elevator(passenger)
 
@@ -457,12 +549,9 @@ def test_eligible_elevator_not_in_system(
     passenger
 ):
     """
-    Verify that the scheduler raises RuntimeError if
-    System returns an eligible elevator that is not
-    present in its elevator collection.
-
-    This is a defensive check against inconsistent
-    System state.
+    Verify that RuntimeError is raised when System
+    returns an eligible elevator not present in
+    its elevator collection.
     """
     unknown_elevator = Mock(id=99)
 
@@ -486,11 +575,8 @@ def test_eligibility_uses_object_identity(
     passenger
 ):
     """
-    Verify that eligibility matching uses object identity
+    Verify that eligibility matching uses identity
     rather than equality.
-
-    Two different elevator objects may compare equal
-    if Elevator later implements custom __eq__().
     """
     equal_elevator = Mock(id=99)
     equal_elevator.__eq__ = Mock(return_value=True)
@@ -513,7 +599,7 @@ def test_eligibility_uses_object_identity(
 def test_single_elevator_repeated_selection():
     """
     Verify that a one-elevator System always selects
-    that elevator when it is eligible.
+    the same elevator when it is eligible.
     """
     elevator = Mock(id=0)
 
@@ -521,7 +607,8 @@ def test_single_elevator_repeated_selection():
     system.elevators = [elevator]
     system.eligible_elevators.return_value = [elevator]
 
-    scheduler = RoundRobinScheduler(system)
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(system)
 
     for _ in range(10):
         assert scheduler.select_elevator(Mock()) is elevator
@@ -537,8 +624,8 @@ def test_different_passengers_same_sequence(
     elevators
 ):
     """
-    Verify that passenger identity does not change
-    the round-robin sequence when eligibility is identical.
+    Passenger identity does not affect the round-robin
+    sequence when eligibility is identical.
     """
     passengers = [
         Mock(id="P1"),
@@ -566,10 +653,8 @@ def test_passenger_attributes_not_accessed(
     passenger
 ):
     """
-    Verify that RoundRobinScheduler does not directly
-    inspect passenger attributes.
-
-    Passenger eligibility is delegated to System.
+    RoundRobinScheduler delegates eligibility to System
+    and does not directly inspect passenger attributes.
     """
     scheduler.select_elevator(passenger)
 
@@ -582,8 +667,8 @@ def test_passenger_attributes_not_accessed(
 
 def test_none_passenger(scheduler, mock_system, elevators):
     """
-    Verify that the scheduler forwards the passenger
-    argument to System without inspecting it.
+    Verify that the passenger argument is forwarded
+    to System without being inspected.
 
     System is responsible for passenger validation.
     """
@@ -606,7 +691,8 @@ def test_scheduler_does_not_register_passenger(
     passenger
 ):
     """
-    Verify that the scheduler only selects an elevator.
+    Verify that scheduler selection does not register
+    passengers with elevators.
 
     Passenger registration is handled by System.
     """
@@ -624,10 +710,10 @@ def test_scheduler_does_not_modify_elevator_state(
     passenger
 ):
     """
-    Verify that selecting an elevator does not invoke
-    methods on the elevator objects.
+    Verify that selection does not invoke methods
+    on elevator objects.
 
-    The scheduler only checks identity against the
+    It only checks object identity against the
     eligible collection returned by System.
     """
     scheduler.select_elevator(passenger)
@@ -666,8 +752,11 @@ def test_independent_scheduler_instances(
     Verify that separate scheduler instances maintain
     independent round-robin indices.
     """
-    scheduler1 = RoundRobinScheduler(mock_system)
-    scheduler2 = RoundRobinScheduler(mock_system)
+    scheduler1 = RoundRobinScheduler()
+    scheduler1.set_system(mock_system)
+
+    scheduler2 = RoundRobinScheduler()
+    scheduler2.set_system(mock_system)
 
     scheduler1.select_elevator(passenger)
     scheduler1.select_elevator(passenger)
@@ -687,8 +776,8 @@ def test_large_number_of_requests(
     passenger
 ):
     """
-    Verify that the scheduler remains correct over
-    many repeated assignment cycles.
+    Verify correct behavior over many repeated
+    assignment cycles.
     """
     num_requests = 1000
 
@@ -741,8 +830,8 @@ def test_selection_after_multiple_cycles(
     passenger
 ):
     """
-    Verify that the scheduler continues operating
-    correctly after several complete cycles.
+    Verify correct selection after several
+    complete round-robin cycles.
     """
     for _ in range(15):
         scheduler.select_elevator(passenger)
@@ -761,10 +850,8 @@ def test_selection_after_multiple_cycles(
 
 def test_reset_initial_scheduler(scheduler, mock_system):
     """
-    Verify that resetting a newly initialized scheduler
-    leaves its round-robin index at zero.
-
-    The System reference must remain unchanged.
+    Resetting a newly initialized scheduler should
+    leave its round-robin index at zero.
     """
     assert scheduler.next_elevator == 0
 
@@ -782,9 +869,6 @@ def test_reset_after_assignments(
     """
     Verify that reset() restores the initial index
     after multiple passenger assignments.
-
-    The first assignment following reset should select
-    Elevator 0 when all elevators are eligible.
     """
     assert scheduler.select_elevator(passenger) is elevators[0]
     assert scheduler.select_elevator(passenger) is elevators[1]
@@ -806,8 +890,8 @@ def test_reset_after_eligibility_skipping(
     passenger
 ):
     """
-    Verify that reset() restores the round-robin index
-    after assignments that skip ineligible elevators.
+    Verify that reset() restores the index after
+    assignments that skip ineligible elevators.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[2]
@@ -835,8 +919,8 @@ def test_reset_after_eligibility_skipping(
 
 def test_reset_is_idempotent(scheduler, passenger):
     """
-    Verify that calling reset() repeatedly produces
-    the same scheduler state as calling it once.
+    Repeated resets must produce the same scheduler
+    state as a single reset.
     """
     scheduler.select_elevator(passenger)
     scheduler.select_elevator(passenger)
@@ -858,8 +942,8 @@ def test_reset_preserves_system_reference(
     """
     Verify that reset() changes only the scheduling index.
 
-    The original System reference and elevator collection
-    must be preserved.
+    The System reference and elevator collection
+    must remain unchanged.
     """
     original_system = scheduler.system
     original_elevators = scheduler.system.elevators
@@ -879,8 +963,8 @@ def test_reset_does_not_modify_elevators(
     passenger
 ):
     """
-    Verify that resetting the scheduler does not reset
-    or modify individual elevators.
+    Verify that resetting the scheduler does not
+    reset or modify individual elevators.
 
     Elevator state is managed by System.reset().
     """

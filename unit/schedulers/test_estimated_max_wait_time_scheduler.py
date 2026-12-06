@@ -1,4 +1,4 @@
-from unittest.mock import Mock, call
+from unittest.mock import Mock
 
 import pytest
 
@@ -6,7 +6,7 @@ from src.passenger_collection import PassengerCollection
 from src.schedulers.base_scheduler import BaseScheduler
 from src.schedulers.cost_based_scheduler import CostBasedScheduler
 from src.schedulers.estimated_max_wait_time_scheduler import (
-    EstimatedMaxWaitTimeScheduler
+    EstimatedMaxWaitTimeScheduler,
 )
 
 
@@ -18,22 +18,11 @@ def make_passenger(request_time):
     """
     Create a mocked passenger with a specified request time.
 
-    Only request_time is required because the scheduler
-    calculates elapsed waiting time without inspecting
-    passenger source, destination, or direction.
-
-    Args:
-        request_time:
-            Simulation time at which the passenger
-            requested elevator service.
-
-    Returns:
-        Mock passenger with the requested timestamp.
+    Only request_time is needed for calculating elapsed
+    waiting time.
     """
-
     passenger = Mock()
     passenger.request_time = request_time
-
     return passenger
 
 
@@ -44,7 +33,7 @@ def add_waiting_passenger(
     direction
 ):
     """
-    Add a passenger to an elevator's waiting collection.
+    Add a passenger to the appropriate waiting collection.
 
     Args:
         elevator:
@@ -54,19 +43,16 @@ def add_waiting_passenger(
             Passenger pickup floor.
 
         request_time:
-            Time the passenger requested service.
+            Simulation time at which the request arrived.
 
         direction:
-            "up" or "down".
+            Either "up" or "down".
 
     Returns:
-        The passenger added to the collection.
+        Passenger added to the collection.
 
-    This helper uses the real PassengerCollection.add()
-    interface, ensuring tests reflect the simulator's
-    floor-grouped passenger queues.
+    The real PassengerCollection.add() method is used.
     """
-
     passenger = make_passenger(request_time)
 
     if direction == "up":
@@ -88,19 +74,15 @@ def add_waiting_passenger(
 @pytest.fixture
 def elevators():
     """
-    Create three mocked elevators.
+    Create three mocked elevators with independent
+    waiting passenger collections.
 
-    Each elevator contains independent, initially empty
-    waiting-up and waiting-down collections.
-
-    The scheduler only inspects these collections,
-    so actual Elevator instances are unnecessary.
+    Actual Elevator objects are unnecessary because
+    the scheduler only examines waiting queues.
     """
-
     result = []
 
     for i in range(3):
-
         elevator = Mock()
         elevator.id = i
 
@@ -117,21 +99,14 @@ def mock_system(elevators):
     """
     Create a mocked System containing three elevators.
 
-    The simulation starts at time 100.
+    Current simulation time is initialized to 100.
 
     All elevators are eligible by default.
-
-    Individual tests can change:
-      - System.current_time.
-      - Eligible elevators.
-      - Waiting passenger collections.
     """
-
     system = Mock()
 
     system.elevators = elevators
     system.current_time = 100
-
     system.eligible_elevators.return_value = elevators
 
     return system
@@ -140,25 +115,26 @@ def mock_system(elevators):
 @pytest.fixture
 def scheduler(mock_system):
     """
-    Construct a fresh EstimatedMaxWaitTimeScheduler.
+    Create and attach a fresh EstimatedMaxWaitTimeScheduler.
 
-    The scheduler inherits its constructor from
-    BaseScheduler through CostBasedScheduler.
+    The constructor takes no System argument.
+
+    System is attached separately using set_system().
     """
+    scheduler = EstimatedMaxWaitTimeScheduler()
+    scheduler.set_system(mock_system)
 
-    return EstimatedMaxWaitTimeScheduler(mock_system)
+    return scheduler
 
 
 @pytest.fixture
 def passenger():
     """
-    Create a new passenger requesting elevator service.
+    Create a new incoming passenger request.
 
-    The new passenger is not included in the cost
-    calculation because they have not yet been assigned
-    to an elevator.
+    The incoming passenger is not yet registered
+    with any elevator.
     """
-
     return Mock()
 
 
@@ -168,13 +144,13 @@ def passenger():
 
 def test_initialization(scheduler, mock_system):
     """
-    Verify that the scheduler:
-      - Inherits from CostBasedScheduler.
-      - Inherits from BaseScheduler.
-      - Retains the original System reference.
+    Verify inheritance and System attachment.
     """
+    assert isinstance(
+        scheduler,
+        EstimatedMaxWaitTimeScheduler
+    )
 
-    assert isinstance(scheduler, EstimatedMaxWaitTimeScheduler)
     assert isinstance(scheduler, CostBasedScheduler)
     assert isinstance(scheduler, BaseScheduler)
 
@@ -183,14 +159,9 @@ def test_initialization(scheduler, mock_system):
 
 def test_inherits_shared_elevator_selection(scheduler):
     """
-    Verify that elevator selection is inherited from
+    Verify that select_elevator() is inherited from
     CostBasedScheduler.
-
-    The concrete scheduler should only implement
-    its cost calculation rather than duplicate
-    the common selection algorithm.
     """
-
     assert (
         scheduler.select_elevator.__func__
         is CostBasedScheduler.select_elevator
@@ -199,13 +170,8 @@ def test_inherits_shared_elevator_selection(scheduler):
 
 def test_cost_is_implemented_by_concrete_scheduler(scheduler):
     """
-    Verify that the concrete scheduler implements
-    its own cost() method.
-
-    This satisfies the abstract interface defined
-    by CostBasedScheduler.
+    Verify that the concrete scheduler implements cost().
     """
-
     assert (
         scheduler.cost.__func__
         is EstimatedMaxWaitTimeScheduler.cost
@@ -223,10 +189,9 @@ def test_cost_is_implemented_by_concrete_scheduler(scheduler):
 
 def test_empty_elevator_returns_zero(scheduler, elevators):
     """
-    An elevator with no waiting passengers must
-    have a maximum elapsed waiting time of zero.
+    An elevator with no waiting passengers has zero
+    maximum elapsed waiting time.
     """
-
     assert scheduler.estimate_max_wait_time(
         elevators[0]
     ) == 0
@@ -234,10 +199,9 @@ def test_empty_elevator_returns_zero(scheduler, elevators):
 
 def test_empty_up_queue_returns_zero(scheduler, elevators):
     """
-    Verify that an empty upward waiting collection
-    contributes nothing to the maximum waiting time.
+    Verify that an empty upward queue contributes nothing
+    while downward waiting passengers are counted.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(
@@ -248,16 +212,14 @@ def test_empty_up_queue_returns_zero(scheduler, elevators):
     )
 
     assert elevator.waiting_up.is_empty()
-
     assert scheduler.estimate_max_wait_time(elevator) == 30
 
 
 def test_empty_down_queue_returns_zero(scheduler, elevators):
     """
-    Verify that an empty downward waiting collection
-    contributes nothing to the maximum waiting time.
+    Verify that an empty downward queue contributes nothing
+    while upward waiting passengers are counted.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(
@@ -268,7 +230,6 @@ def test_empty_down_queue_returns_zero(scheduler, elevators):
     )
 
     assert elevator.waiting_down.is_empty()
-
     assert scheduler.estimate_max_wait_time(elevator) == 20
 
 
@@ -294,16 +255,13 @@ def test_single_waiting_passenger(
     expected_wait
 ):
     """
-    Verify elapsed waiting-time calculations.
+    Verify elapsed waiting-time calculation:
 
-    With current_time = 100:
+        current_time - request_time
 
-        elapsed_wait = 100 - request_time
-
-    The single waiting passenger determines
-    the maximum waiting time.
+    With one passenger, the maximum equals
+    that passenger's waiting time.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(
@@ -320,10 +278,9 @@ def test_single_waiting_passenger(
 
 def test_single_downward_passenger(scheduler, elevators):
     """
-    Verify that downward waiting passengers are
-    included in the maximum waiting-time calculation.
+    Verify that downward waiting passengers contribute
+    to the maximum waiting time.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(
@@ -342,19 +299,12 @@ def test_single_downward_passenger(scheduler, elevators):
 
 def test_multiple_upward_passengers(scheduler, elevators):
     """
-    Verify that the oldest upward waiting passenger
-    determines the maximum elapsed waiting time.
+    The oldest upward waiting passenger determines
+    the maximum elapsed waiting time.
 
-    Current time: 100
-
-    Request times:
-        90 -> wait 10
-        60 -> wait 40
-        80 -> wait 20
-
-    Expected maximum: 40
+    Waits: 10, 40, 20.
+    Expected maximum: 40.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 2, 90, "up")
@@ -366,10 +316,11 @@ def test_multiple_upward_passengers(scheduler, elevators):
 
 def test_multiple_downward_passengers(scheduler, elevators):
     """
-    Verify maximum waiting time across multiple
-    downward waiting passengers.
-    """
+    Verify the maximum across downward waiting passengers.
 
+    Waits: 5, 50, 25.
+    Expected maximum: 50.
+    """
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 15, 95, "down")
@@ -381,22 +332,13 @@ def test_multiple_downward_passengers(scheduler, elevators):
 
 def test_passengers_in_both_directions(scheduler, elevators):
     """
-    Verify that waiting_up and waiting_down are
-    both considered.
+    Verify that both waiting queues are examined.
 
-    Current time: 100
+    Upward waits: 10, 30.
+    Downward waits: 60, 20.
 
-    Upward passengers:
-        request 90 -> wait 10
-        request 70 -> wait 30
-
-    Downward passengers:
-        request 40 -> wait 60
-        request 80 -> wait 20
-
-    Expected maximum: 60
+    Expected maximum: 60.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 2, 90, "up")
@@ -410,10 +352,9 @@ def test_passengers_in_both_directions(scheduler, elevators):
 
 def test_oldest_passenger_in_up_queue(scheduler, elevators):
     """
-    Verify that the maximum can come from waiting_up,
-    rather than waiting_down.
+    Verify that the maximum waiting time can come
+    from the upward waiting collection.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 5, 20, "up")
@@ -424,9 +365,9 @@ def test_oldest_passenger_in_up_queue(scheduler, elevators):
 
 def test_oldest_passenger_in_down_queue(scheduler, elevators):
     """
-    Verify that the maximum can come from waiting_down.
+    Verify that the maximum waiting time can come
+    from the downward waiting collection.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 5, 80, "up")
@@ -441,14 +382,12 @@ def test_oldest_passenger_in_down_queue(scheduler, elevators):
 
 def test_multiple_passengers_same_floor(scheduler, elevators):
     """
-    Verify that all passengers at a floor are examined.
+    Verify that all passengers at a pickup floor
+    are examined, not just the first passenger.
 
-    PassengerCollection stores a FIFO queue at each floor.
-
-    The maximum waiting time must not depend on
-    the position of a passenger within that queue.
+    Request times: 90, 40, 70.
+    Expected maximum: 60.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 5, 90, "up")
@@ -456,16 +395,14 @@ def test_multiple_passengers_same_floor(scheduler, elevators):
     add_waiting_passenger(elevator, 5, 70, "up")
 
     assert elevator.waiting_up.count(5) == 3
-
     assert scheduler.estimate_max_wait_time(elevator) == 60
 
 
 def test_oldest_passenger_last_in_queue(scheduler, elevators):
     """
     Verify that the scheduler examines the entire
-    passenger queue rather than only its first entry.
+    queue rather than only its first entry.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 5, 95, "up")
@@ -480,7 +417,6 @@ def test_same_floor_both_directions(scheduler, elevators):
     Verify that upward and downward passengers
     at the same floor are treated independently.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 10, 80, "up")
@@ -499,20 +435,17 @@ def test_uses_system_current_time(
     elevators
 ):
     """
-    Verify that the calculation uses System.current_time
-    rather than a fixed timestamp.
+    Verify that the scheduler reads System.current_time
+    rather than using a fixed timestamp.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 5, 20, "up")
 
     mock_system.current_time = 50
-
     assert scheduler.estimate_max_wait_time(elevator) == 30
 
     mock_system.current_time = 100
-
     assert scheduler.estimate_max_wait_time(elevator) == 80
 
 
@@ -522,12 +455,9 @@ def test_waiting_time_increases_with_simulation_time(
     elevators
 ):
     """
-    Verify that the estimated maximum waiting time
-    increases as simulation time advances.
-
-    Passenger request times remain unchanged.
+    Verify that waiting time increases as the
+    simulation clock advances.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 5, 10, "up")
@@ -540,7 +470,6 @@ def test_waiting_time_increases_with_simulation_time(
 
     assert first == 10
     assert second == 20
-
     assert second - first == 10
 
 
@@ -550,10 +479,9 @@ def test_no_waiting_passengers_at_later_time(
     elevators
 ):
     """
-    Verify that an empty elevator still has zero cost
-    even when the simulation clock advances.
+    An empty elevator has zero waiting-time cost
+    regardless of simulation time.
     """
-
     mock_system.current_time = 1000
 
     assert scheduler.estimate_max_wait_time(
@@ -566,10 +494,9 @@ def test_passenger_request_at_current_time(
     elevators
 ):
     """
-    A passenger whose request was submitted at
-    the current simulation time has waited zero steps.
+    A passenger requesting service at the current
+    simulation time has waited zero steps.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 5, 100, "up")
@@ -590,10 +517,7 @@ def test_cost_delegates_to_estimate_max_wait_time(
     """
     Verify that cost() delegates directly to
     estimate_max_wait_time().
-
-    The new passenger is not included in the calculation.
     """
-
     estimate = Mock(return_value=42)
 
     monkeypatch.setattr(
@@ -608,10 +532,7 @@ def test_cost_delegates_to_estimate_max_wait_time(
     )
 
     assert result == 42
-
-    estimate.assert_called_once_with(
-        elevators[0]
-    )
+    estimate.assert_called_once_with(elevators[0])
 
 
 def test_cost_ignores_new_passenger(
@@ -620,21 +541,24 @@ def test_cost_ignores_new_passenger(
 ):
     """
     Verify that the incoming passenger does not
-    influence the current waiting-time cost.
+    influence the existing waiting-time cost.
 
-    The scheduler considers only passengers already
-    present in the elevator's waiting collections.
+    Only passengers already present in the waiting
+    collections are included.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 5, 80, "up")
 
-    new_passenger1 = make_passenger(0)
-    new_passenger2 = make_passenger(100)
+    assert scheduler.cost(
+        elevator,
+        make_passenger(0)
+    ) == 20
 
-    assert scheduler.cost(elevator, new_passenger1) == 20
-    assert scheduler.cost(elevator, new_passenger2) == 20
+    assert scheduler.cost(
+        elevator,
+        make_passenger(100)
+    ) == 20
 
 
 # ========================================================
@@ -647,30 +571,20 @@ def test_select_elevator_with_smallest_max_wait(
     passenger
 ):
     """
-    Verify that the elevator with the smallest
-    maximum elapsed waiting time is selected.
+    Select the elevator with the smallest maximum
+    elapsed waiting time.
 
-    Current time: 100
+    E0: 40
+    E1: 10
+    E2: 25
 
-    Elevator 0:
-        Oldest request = 60 -> cost 40
-
-    Elevator 1:
-        Oldest request = 90 -> cost 10
-
-    Elevator 2:
-        Oldest request = 75 -> cost 25
-
-    Expected: Elevator 1
+    Expected: E1.
     """
-
     add_waiting_passenger(elevators[0], 5, 60, "up")
     add_waiting_passenger(elevators[1], 5, 90, "up")
     add_waiting_passenger(elevators[2], 5, 75, "up")
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[1]
+    assert scheduler.select_elevator(passenger) is elevators[1]
 
 
 def test_select_empty_elevator(
@@ -679,19 +593,13 @@ def test_select_empty_elevator(
     passenger
 ):
     """
-    Verify that an elevator with no waiting passengers
-    is preferred over elevators with positive costs.
-
-    An empty waiting collection has cost zero.
+    An elevator with no waiting passengers is preferred
+    over elevators with positive waiting-time costs.
     """
-
     add_waiting_passenger(elevators[0], 5, 50, "up")
     add_waiting_passenger(elevators[1], 5, 80, "up")
 
-    # Elevator 2 has no waiting passengers.
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[2]
+    assert scheduler.select_elevator(passenger) is elevators[2]
 
 
 def test_select_first_elevator_on_tie(
@@ -700,17 +608,12 @@ def test_select_first_elevator_on_tie(
     passenger
 ):
     """
-    Verify that equal costs are resolved using
-    the order returned by System.eligible_elevators().
+    Equal costs select the first eligible elevator.
     """
+    for elevator in elevators:
+        add_waiting_passenger(elevator, 5, 80, "up")
 
-    add_waiting_passenger(elevators[0], 5, 80, "up")
-    add_waiting_passenger(elevators[1], 5, 80, "up")
-    add_waiting_passenger(elevators[2], 5, 80, "up")
-
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[0]
+    assert scheduler.select_elevator(passenger) is elevators[0]
 
 
 def test_tie_uses_eligible_order(
@@ -720,19 +623,16 @@ def test_tie_uses_eligible_order(
     passenger
 ):
     """
-    Verify that the scheduler does not reorder
-    eligible elevators when costs are equal.
+    Tie-breaking follows System.eligible_elevators()
+    ordering rather than elevator ID.
     """
-
     mock_system.eligible_elevators.return_value = [
         elevators[2],
         elevators[0],
         elevators[1]
     ]
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[2]
+    assert scheduler.select_elevator(passenger) is elevators[2]
 
 
 # ========================================================
@@ -746,11 +646,9 @@ def test_only_eligible_elevators_considered(
     passenger
 ):
     """
-    Verify that ineligible elevators cannot be selected.
-
-    Elevator 0 has the lowest cost but is ineligible.
+    Ineligible elevators cannot be selected,
+    even if their cost is lower.
     """
-
     add_waiting_passenger(elevators[1], 5, 70, "up")
     add_waiting_passenger(elevators[2], 5, 90, "up")
 
@@ -759,9 +657,7 @@ def test_only_eligible_elevators_considered(
         elevators[2]
     ]
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[2]
+    assert scheduler.select_elevator(passenger) is elevators[2]
 
 
 def test_eligibility_checked_for_each_request(
@@ -770,10 +666,9 @@ def test_eligibility_checked_for_each_request(
     elevators
 ):
     """
-    Verify that eligibility is retrieved separately
-    for every passenger request.
+    Verify that eligibility is checked independently
+    for each incoming passenger.
     """
-
     passengers = [
         Mock(id="P1"),
         Mock(id="P2"),
@@ -806,11 +701,8 @@ def test_no_eligible_elevators(
     passenger
 ):
     """
-    Verify that the shared CostBasedScheduler
-    implementation raises ValueError when no
-    elevators are eligible.
+    Verify that no eligible elevators raises ValueError.
     """
-
     mock_system.eligible_elevators.return_value = []
 
     with pytest.raises(
@@ -829,10 +721,9 @@ def test_estimation_does_not_remove_passengers(
     elevators
 ):
     """
-    Verify that estimating waiting time does not
-    remove or modify passengers in either queue.
+    Estimating waiting time must not remove or modify
+    passengers in either queue.
     """
-
     elevator = elevators[0]
 
     up = add_waiting_passenger(elevator, 5, 80, "up")
@@ -856,12 +747,10 @@ def test_selection_does_not_register_passenger(
     passenger
 ):
     """
-    Verify that the scheduler only selects an elevator.
+    Selection must not register the incoming passenger.
 
-    System remains responsible for registering
-    the incoming passenger.
+    Passenger registration remains System's responsibility.
     """
-
     scheduler.select_elevator(passenger)
 
     for elevator in elevators:
@@ -874,10 +763,9 @@ def test_selection_does_not_modify_elevator_state(
     passenger
 ):
     """
-    Verify that selecting an elevator does not
-    change elevator position or direction.
+    Elevator position and direction must remain
+    unchanged during scheduler selection.
     """
-
     for i, elevator in enumerate(elevators):
         elevator.current_floor = i * 10
         elevator.direction = 0
@@ -905,10 +793,9 @@ def test_repeated_selection_same_state(
     passenger
 ):
     """
-    Verify that unchanged elevator state produces
-    the same selection on repeated calls.
+    Repeated selection produces the same result
+    when elevator state and eligibility are unchanged.
     """
-
     add_waiting_passenger(elevators[0], 5, 50, "up")
     add_waiting_passenger(elevators[1], 5, 90, "up")
     add_waiting_passenger(elevators[2], 5, 70, "up")
@@ -927,13 +814,14 @@ def test_independent_scheduler_instances(
     passenger
 ):
     """
-    Verify that separate scheduler instances
-    produce identical results given the same
-    System state.
+    Independent scheduler objects attached to the same
+    System should make identical selections.
     """
+    scheduler1 = EstimatedMaxWaitTimeScheduler()
+    scheduler2 = EstimatedMaxWaitTimeScheduler()
 
-    scheduler1 = EstimatedMaxWaitTimeScheduler(mock_system)
-    scheduler2 = EstimatedMaxWaitTimeScheduler(mock_system)
+    scheduler1.set_system(mock_system)
+    scheduler2.set_system(mock_system)
 
     add_waiting_passenger(elevators[0], 5, 50, "up")
     add_waiting_passenger(elevators[1], 5, 90, "up")
@@ -949,12 +837,8 @@ def test_independent_scheduler_instances(
 
 def test_reset_inherited_from_base_scheduler(scheduler):
     """
-    Verify that the scheduler inherits the default
-    reset() implementation from BaseScheduler.
-
-    The scheduler maintains no assignment history.
+    The stateless scheduler inherits BaseScheduler.reset().
     """
-
     assert (
         scheduler.reset.__func__
         is BaseScheduler.reset
@@ -966,10 +850,8 @@ def test_reset_preserves_system_reference(
     mock_system
 ):
     """
-    Verify that resetting the scheduler preserves
-    the original System reference.
+    Reset preserves the original System reference.
     """
-
     scheduler.reset()
 
     assert scheduler.system is mock_system
@@ -977,10 +859,8 @@ def test_reset_preserves_system_reference(
 
 def test_reset_is_idempotent(scheduler):
     """
-    Verify that repeated reset calls do not
-    change scheduler state.
+    Repeated resets do not modify scheduler state.
     """
-
     original_state = scheduler.__dict__.copy()
 
     scheduler.reset()
@@ -999,13 +879,9 @@ def test_oldest_request_not_lowest_floor(
     elevators
 ):
     """
-    Verify that the scheduler does not confuse
-    floor ordering with request-time ordering.
-
-    PassengerCollection.floors() returns sorted floors,
-    but the maximum wait depends on request timestamps.
+    Maximum waiting time depends on request timestamps,
+    not pickup-floor ordering.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 2, 95, "up")
@@ -1020,10 +896,9 @@ def test_multiple_passengers_with_identical_request_times(
     elevators
 ):
     """
-    Verify that multiple passengers with identical
-    request times produce the expected maximum wait.
+    Multiple passengers with identical request times
+    produce the same maximum elapsed waiting time.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 2, 70, "up")
@@ -1038,10 +913,9 @@ def test_all_passengers_requested_at_current_time(
     elevators
 ):
     """
-    Verify that the maximum wait is zero when
-    every passenger arrived at the current time.
+    Maximum wait is zero when all passengers
+    requested service at the current time.
     """
-
     elevator = elevators[0]
 
     add_waiting_passenger(elevator, 2, 100, "up")
@@ -1049,3 +923,92 @@ def test_all_passengers_requested_at_current_time(
     add_waiting_passenger(elevator, 15, 100, "down")
 
     assert scheduler.estimate_max_wait_time(elevator) == 0
+
+
+# ========================================================
+# Deferred System attachment
+# ========================================================
+
+def test_constructor_starts_unattached():
+    """
+    Verify that construction requires no System argument.
+    """
+    scheduler = EstimatedMaxWaitTimeScheduler()
+
+    assert scheduler.system is None
+
+
+def test_set_system_attaches_original_reference(mock_system):
+    """
+    Verify that set_system() stores the original System.
+    """
+    scheduler = EstimatedMaxWaitTimeScheduler()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_rejects_none():
+    """
+    None is not a valid System attachment.
+    """
+    scheduler = EstimatedMaxWaitTimeScheduler()
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        scheduler.set_system(None)
+
+    assert scheduler.system is None
+
+
+def test_set_system_rejects_different_system(mock_system):
+    """
+    A scheduler already attached to one System cannot
+    be attached to another.
+    """
+    scheduler = EstimatedMaxWaitTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        scheduler.set_system(Mock())
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_same_system_preserves_state(mock_system):
+    """
+    Reattaching the same System is idempotent.
+    """
+    scheduler = EstimatedMaxWaitTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    original = scheduler.__dict__.copy()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.__dict__ == original
+
+
+def test_selection_after_deferred_attachment(
+    mock_system,
+    elevators,
+    passenger
+):
+    """
+    Verify that an attached scheduler can select
+    the elevator with the lowest maximum waiting time.
+    """
+    scheduler = EstimatedMaxWaitTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    add_waiting_passenger(elevators[0], 5, 50, "up")
+    add_waiting_passenger(elevators[1], 5, 90, "up")
+    add_waiting_passenger(elevators[2], 5, 70, "up")
+
+    assert scheduler.select_elevator(passenger) is elevators[1]

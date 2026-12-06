@@ -6,7 +6,7 @@ from src.passenger_collection import PassengerCollection
 from src.schedulers.base_scheduler import BaseScheduler
 from src.schedulers.cost_based_scheduler import CostBasedScheduler
 from src.schedulers.onboard_passenger_count_scheduler import (
-    OnboardPassengerCountScheduler
+    OnboardPassengerCountScheduler,
 )
 
 
@@ -19,14 +19,7 @@ def make_passenger(passenger_id):
     Create a mocked passenger.
 
     The scheduler only counts onboard passengers,
-    so passenger lifecycle details are unnecessary.
-
-    Args:
-        passenger_id:
-            Unique passenger identifier.
-
-    Returns:
-        Mock passenger object.
+    so passenger lifecycle attributes are unnecessary.
     """
     return Mock(id=passenger_id)
 
@@ -40,46 +33,33 @@ def add_onboard_passengers(
     """
     Add passengers to an elevator's onboard collection.
 
+    Onboard passengers are indexed by destination floor.
+
     Args:
         elevator:
             Elevator receiving passengers.
-
         count:
             Number of passengers to add.
-
         direction:
             "up" or "down".
-
         destination:
-            Destination floor used as the collection key.
-
-    The real PassengerCollection class groups onboard
-    passengers by their destination floors.
+            Destination floor.
 
     Returns:
-        List of added passengers.
+        List of passengers added.
     """
+    if direction == "up":
+        collection = elevator.travelling_up
+    elif direction == "down":
+        collection = elevator.travelling_down
+    else:
+        raise ValueError("Invalid test direction")
+
     passengers = []
 
     for i in range(count):
-
         passenger = make_passenger(f"P{i}")
-
-        if direction == "up":
-            elevator.travelling_up.add(
-                destination,
-                passenger
-            )
-
-        elif direction == "down":
-            elevator.travelling_down.add(
-                destination,
-                passenger
-            )
-
-        else:
-            raise ValueError("Invalid test direction")
-
+        collection.add(destination, passenger)
         passengers.append(passenger)
 
     return passengers
@@ -94,34 +74,21 @@ def add_waiting_passengers(
     """
     Add passengers to an elevator's waiting collection.
 
-    Waiting passengers must not contribute to the
+    Waiting passengers must not contribute to
     onboard passenger count.
-
-    Args:
-        elevator:
-            Elevator receiving waiting passengers.
-
-        count:
-            Number of passengers to add.
-
-        direction:
-            "up" or "down".
-
-        floor:
-            Passenger pickup floor.
     """
+    if direction == "up":
+        collection = elevator.waiting_up
+    elif direction == "down":
+        collection = elevator.waiting_down
+    else:
+        raise ValueError("Invalid test direction")
+
     for i in range(count):
-
-        passenger = make_passenger(f"W{i}")
-
-        if direction == "up":
-            elevator.waiting_up.add(floor, passenger)
-
-        elif direction == "down":
-            elevator.waiting_down.add(floor, passenger)
-
-        else:
-            raise ValueError("Invalid test direction")
+        collection.add(
+            floor,
+            make_passenger(f"W{i}")
+        )
 
 
 # ========================================================
@@ -131,34 +98,27 @@ def add_waiting_passengers(
 @pytest.fixture
 def elevators():
     """
-    Create three mocked elevators.
+    Create three mocked elevators with real
+    PassengerCollection instances.
 
-    Each elevator contains four independent
-    PassengerCollection instances:
-
+    Each elevator maintains:
       - travelling_up
       - travelling_down
       - waiting_up
       - waiting_down
 
-    The travelling_passenger_count() method is
-    implemented using the real collections.
-
-    This allows tests to verify that the scheduler
-    counts onboard passengers in both directions.
+    travelling_passenger_count() is backed by the
+    actual collections rather than a fixed mock value.
     """
     result = []
 
     for i in range(3):
-
         elevator = Mock()
-
         elevator.id = i
         elevator.capacity = 8
 
         elevator.travelling_up = PassengerCollection()
         elevator.travelling_down = PassengerCollection()
-
         elevator.waiting_up = PassengerCollection()
         elevator.waiting_down = PassengerCollection()
 
@@ -180,39 +140,33 @@ def elevators():
 @pytest.fixture
 def mock_system(elevators):
     """
-    Create a mocked System with three elevators.
+    Create a mocked System containing three elevators.
 
     All elevators are eligible by default.
-
-    Individual tests can override eligibility
-    to simulate zoned and express elevators.
     """
     system = Mock()
-
     system.elevators = elevators
-
     system.eligible_elevators.return_value = elevators
-
     return system
 
 
 @pytest.fixture
 def scheduler(mock_system):
     """
-    Construct a fresh OnboardPassengerCountScheduler.
+    Construct and attach a fresh scheduler.
 
-    Initialization is inherited from BaseScheduler.
+    The constructor takes no System argument.
+    System is attached using set_system().
     """
-    return OnboardPassengerCountScheduler(mock_system)
+    scheduler = OnboardPassengerCountScheduler()
+    scheduler.set_system(mock_system)
+    return scheduler
 
 
 @pytest.fixture
 def passenger():
     """
-    Create a new incoming passenger request.
-
-    The scheduler does not inspect this passenger's
-    attributes when calculating onboard count.
+    Create an incoming passenger request.
     """
     return Mock(id="NEW")
 
@@ -223,19 +177,14 @@ def passenger():
 
 def test_initialization(scheduler, mock_system):
     """
-    Verify that the scheduler:
-      - Inherits from CostBasedScheduler.
-      - Inherits from BaseScheduler.
-      - Retains the original System reference.
+    Verify scheduler inheritance and System attachment.
     """
     assert isinstance(
         scheduler,
         OnboardPassengerCountScheduler
     )
-
     assert isinstance(scheduler, CostBasedScheduler)
     assert isinstance(scheduler, BaseScheduler)
-
     assert scheduler.system is mock_system
 
 
@@ -252,22 +201,120 @@ def test_inherits_shared_elevator_selection(scheduler):
 
 def test_cost_implemented_by_concrete_scheduler(scheduler):
     """
-    Verify that cost() is implemented directly
-    by OnboardPassengerCountScheduler.
+    Verify that cost() is implemented by
+    OnboardPassengerCountScheduler.
     """
     assert (
         scheduler.cost.__func__
         is OnboardPassengerCountScheduler.cost
     )
 
-    assert (
-        scheduler.cost.__func__
-        is not CostBasedScheduler.cost
-    )
+
+# ========================================================
+# Deferred System attachment
+# ========================================================
+
+def test_constructor_starts_without_system():
+    """
+    Verify that the scheduler can be constructed
+    independently of System.
+    """
+    scheduler = OnboardPassengerCountScheduler()
+
+    assert scheduler.system is None
+
+
+def test_set_system_attaches_reference(mock_system):
+    """
+    Verify that set_system() stores the exact
+    System object supplied.
+    """
+    scheduler = OnboardPassengerCountScheduler()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_rejects_none():
+    """
+    Verify that None is not a valid System reference.
+    """
+    scheduler = OnboardPassengerCountScheduler()
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        scheduler.set_system(None)
+
+    assert scheduler.system is None
+
+
+def test_set_system_rejects_different_system(mock_system):
+    """
+    Verify that an attached scheduler cannot be
+    attached to a different System instance.
+    """
+    scheduler = OnboardPassengerCountScheduler()
+    scheduler.set_system(mock_system)
+
+    another_system = Mock()
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        scheduler.set_system(another_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_same_system_is_idempotent(mock_system):
+    """
+    Reattaching the same System must not modify
+    scheduler state.
+    """
+    scheduler = OnboardPassengerCountScheduler()
+    scheduler.set_system(mock_system)
+
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.__dict__ == original_state
+    assert scheduler.system is mock_system
+
+
+def test_selection_after_deferred_attachment(
+    mock_system,
+    elevators,
+    passenger
+):
+    """
+    Verify that selection works after System attachment.
+
+    Elevator 0: 5 onboard
+    Elevator 1: 1 onboard
+    Elevator 2: 3 onboard
+
+    Expected: Elevator 1.
+    """
+    scheduler = OnboardPassengerCountScheduler()
+
+    assert scheduler.system is None
+
+    scheduler.set_system(mock_system)
+
+    add_onboard_passengers(elevators[0], 5)
+    add_onboard_passengers(elevators[1], 1)
+    add_onboard_passengers(elevators[2], 3)
+
+    assert scheduler.select_elevator(passenger) is elevators[1]
 
 
 # ========================================================
-# Empty elevator
+# Cost calculation
 # ========================================================
 
 def test_empty_elevator_cost_zero(
@@ -276,32 +323,10 @@ def test_empty_elevator_cost_zero(
     passenger
 ):
     """
-    Verify that an elevator carrying no passengers
-    has a cost of zero.
+    An elevator carrying no passengers has zero cost.
     """
-    assert scheduler.cost(
-        elevators[0],
-        passenger
-    ) == 0
+    assert scheduler.cost(elevators[0], passenger) == 0
 
-
-def test_all_empty_elevators_select_first(
-    scheduler,
-    elevators,
-    passenger
-):
-    """
-    Verify that when all elevators are empty,
-    the first eligible elevator is selected.
-    """
-    assert scheduler.select_elevator(
-        passenger
-    ) is elevators[0]
-
-
-# ========================================================
-# Onboard passenger counting
-# ========================================================
 
 @pytest.mark.parametrize(
     "count",
@@ -314,96 +339,56 @@ def test_cost_equals_onboard_count(
     count
 ):
     """
-    Verify that cost equals the number of
-    passengers currently onboard.
+    Verify that cost equals the number of onboard
+    passengers, independent of elevator capacity.
+    """
+    elevator = elevators[0]
 
-    The scheduler does not enforce capacity.
-    It simply reports the count returned
-    by Elevator.travelling_passenger_count().
+    add_onboard_passengers(elevator, count)
+
+    assert scheduler.cost(elevator, passenger) == count
+
+
+@pytest.mark.parametrize(
+    "up_count,down_count",
+    [
+        (3, 0),
+        (0, 4),
+        (3, 2),
+        (5, 5),
+    ]
+)
+def test_counts_both_directions(
+    scheduler,
+    elevators,
+    passenger,
+    up_count,
+    down_count
+):
+    """
+    Verify that upward and downward onboard
+    passengers are both counted.
+
+    Expected cost is up_count + down_count.
     """
     elevator = elevators[0]
 
     add_onboard_passengers(
         elevator,
-        count,
+        up_count,
         direction="up"
+    )
+
+    add_onboard_passengers(
+        elevator,
+        down_count,
+        direction="down"
     )
 
     assert scheduler.cost(
         elevator,
         passenger
-    ) == count
-
-
-def test_counts_upward_passengers(
-    scheduler,
-    elevators,
-    passenger
-):
-    """
-    Verify that upward-travelling passengers
-    contribute to the onboard count.
-    """
-    elevator = elevators[0]
-
-    add_onboard_passengers(
-        elevator,
-        3,
-        direction="up"
-    )
-
-    assert scheduler.cost(elevator, passenger) == 3
-
-
-def test_counts_downward_passengers(
-    scheduler,
-    elevators,
-    passenger
-):
-    """
-    Verify that downward-travelling passengers
-    contribute to the onboard count.
-    """
-    elevator = elevators[0]
-
-    add_onboard_passengers(
-        elevator,
-        4,
-        direction="down"
-    )
-
-    assert scheduler.cost(elevator, passenger) == 4
-
-
-def test_counts_both_directions(
-    scheduler,
-    elevators,
-    passenger
-):
-    """
-    Verify that the total onboard count includes
-    passengers travelling in both directions.
-
-    Upward: 3
-    Downward: 2
-
-    Expected cost: 5
-    """
-    elevator = elevators[0]
-
-    add_onboard_passengers(
-        elevator,
-        3,
-        direction="up"
-    )
-
-    add_onboard_passengers(
-        elevator,
-        2,
-        direction="down"
-    )
-
-    assert scheduler.cost(elevator, passenger) == 5
+    ) == up_count + down_count
 
 
 def test_multiple_destination_floors(
@@ -413,32 +398,40 @@ def test_multiple_destination_floors(
 ):
     """
     Verify that passengers travelling to different
-    destination floors are all counted.
+    destinations are all counted.
     """
     elevator = elevators[0]
 
     add_onboard_passengers(
-        elevator,
-        2,
-        direction="up",
-        destination=5
+        elevator, 2, "up", destination=5
     )
-
     add_onboard_passengers(
-        elevator,
-        3,
-        direction="up",
-        destination=10
+        elevator, 3, "up", destination=10
     )
-
     add_onboard_passengers(
-        elevator,
-        1,
-        direction="down",
-        destination=2
+        elevator, 1, "down", destination=2
     )
 
     assert scheduler.cost(elevator, passenger) == 6
+
+
+def test_multiple_passengers_same_destination(
+    scheduler,
+    elevators,
+    passenger
+):
+    """
+    Verify that passenger count, rather than distinct
+    destination count, determines cost.
+    """
+    elevator = elevators[0]
+
+    add_onboard_passengers(
+        elevator, 5, "up", destination=10
+    )
+
+    assert elevator.travelling_up.count(10) == 5
+    assert scheduler.cost(elevator, passenger) == 5
 
 
 # ========================================================
@@ -451,22 +444,13 @@ def test_waiting_passengers_not_counted(
     passenger
 ):
     """
-    Verify that passengers waiting for pickup
-    do not contribute to the onboard count.
+    Verify that waiting passengers do not contribute
+    to onboard passenger count.
     """
     elevator = elevators[0]
 
-    add_waiting_passengers(
-        elevator,
-        5,
-        direction="up"
-    )
-
-    add_waiting_passengers(
-        elevator,
-        3,
-        direction="down"
-    )
+    add_waiting_passengers(elevator, 5, "up")
+    add_waiting_passengers(elevator, 3, "down")
 
     assert scheduler.cost(elevator, passenger) == 0
 
@@ -477,48 +461,36 @@ def test_waiting_and_onboard_passengers(
     passenger
 ):
     """
-    Verify that only onboard passengers contribute
-    when both waiting and onboard passengers exist.
+    Verify that only onboard passengers contribute.
 
     Onboard: 4
     Waiting: 7
-
-    Expected cost: 4
+    Expected cost: 4.
     """
     elevator = elevators[0]
 
-    add_onboard_passengers(
-        elevator,
-        4,
-        direction="up"
-    )
-
-    add_waiting_passengers(
-        elevator,
-        7,
-        direction="down"
-    )
+    add_onboard_passengers(elevator, 4, "up")
+    add_waiting_passengers(elevator, 7, "down")
 
     assert scheduler.cost(elevator, passenger) == 4
 
 
-def test_new_passenger_not_counted(
-    scheduler,
-    elevators
-):
+def test_new_passenger_not_counted(scheduler, elevators):
     """
     Verify that the incoming passenger does not
-    affect the onboard count before boarding.
+    affect onboard count before boarding.
     """
     elevator = elevators[0]
 
     add_onboard_passengers(elevator, 2)
 
-    new_passenger1 = Mock(id="NEW1")
-    new_passenger2 = Mock(id="NEW2")
+    assert scheduler.cost(
+        elevator, Mock(id="NEW1")
+    ) == 2
 
-    assert scheduler.cost(elevator, new_passenger1) == 2
-    assert scheduler.cost(elevator, new_passenger2) == 2
+    assert scheduler.cost(
+        elevator, Mock(id="NEW2")
+    ) == 2
 
 
 # ========================================================
@@ -531,21 +503,17 @@ def test_cost_independent_of_capacity(
     passenger
 ):
     """
-    Verify that the scheduler does not normalize
-    passenger count by elevator capacity.
-
-    Capacity is not part of this cost function.
+    Verify that changing elevator capacity does
+    not change onboard passenger count cost.
     """
     elevator = elevators[0]
 
-    elevator.capacity = 100
-
     add_onboard_passengers(elevator, 3)
 
+    elevator.capacity = 100
     assert scheduler.cost(elevator, passenger) == 3
 
     elevator.capacity = 4
-
     assert scheduler.cost(elevator, passenger) == 3
 
 
@@ -559,17 +527,14 @@ def test_cost_calls_travelling_passenger_count(
     passenger
 ):
     """
-    Verify that cost() delegates directly to
-    Elevator.travelling_passenger_count().
-
-    The count method must be called exactly once
-    without arguments.
+    Verify that cost() calls
+    travelling_passenger_count() exactly once.
     """
     elevator = elevators[0]
 
-    elevator.travelling_passenger_count.reset_mock()
     elevator.travelling_passenger_count.side_effect = None
     elevator.travelling_passenger_count.return_value = 7
+    elevator.travelling_passenger_count.reset_mock()
 
     result = scheduler.cost(elevator, passenger)
 
@@ -584,8 +549,8 @@ def test_cost_does_not_inspect_passenger(
     passenger
 ):
     """
-    Verify that cost() does not inspect the
-    incoming passenger's attributes.
+    Verify that cost() does not inspect attributes
+    of the incoming passenger.
     """
     scheduler.cost(elevators[0], passenger)
 
@@ -602,22 +567,19 @@ def test_select_fewest_onboard_passengers(
     passenger
 ):
     """
-    Verify that the elevator with the fewest
-    onboard passengers is selected.
+    Select the elevator with the fewest onboard passengers.
 
-    Elevator 0: 5 passengers
-    Elevator 1: 2 passengers
-    Elevator 2: 4 passengers
+    Elevator 0: 5
+    Elevator 1: 2
+    Elevator 2: 4
 
-    Expected: Elevator 1
+    Expected: Elevator 1.
     """
     add_onboard_passengers(elevators[0], 5)
     add_onboard_passengers(elevators[1], 2)
     add_onboard_passengers(elevators[2], 4)
 
-    assert scheduler.select_elevator(
-        passenger
-    ) is elevators[1]
+    assert scheduler.select_elevator(passenger) is elevators[1]
 
 
 def test_select_empty_elevator(
@@ -632,9 +594,19 @@ def test_select_empty_elevator(
     add_onboard_passengers(elevators[0], 5)
     add_onboard_passengers(elevators[1], 3)
 
-    assert scheduler.select_elevator(
-        passenger
-    ) is elevators[2]
+    assert scheduler.select_elevator(passenger) is elevators[2]
+
+
+def test_all_empty_elevators_select_first(
+    scheduler,
+    elevators,
+    passenger
+):
+    """
+    When all elevators have zero cost,
+    select the first eligible elevator.
+    """
+    assert scheduler.select_elevator(passenger) is elevators[0]
 
 
 def test_select_first_elevator_on_tie(
@@ -643,15 +615,13 @@ def test_select_first_elevator_on_tie(
     passenger
 ):
     """
-    Verify that equal onboard counts are resolved
-    using eligible elevator order.
+    Equal onboard counts are resolved using
+    eligible elevator order.
     """
     for elevator in elevators:
         add_onboard_passengers(elevator, 3)
 
-    assert scheduler.select_elevator(
-        passenger
-    ) is elevators[0]
+    assert scheduler.select_elevator(passenger) is elevators[0]
 
 
 def test_tie_uses_eligible_order(
@@ -661,18 +631,16 @@ def test_tie_uses_eligible_order(
     passenger
 ):
     """
-    Verify that tie-breaking follows the order
+    Verify that tie-breaking respects the order
     returned by System.eligible_elevators().
     """
     mock_system.eligible_elevators.return_value = [
         elevators[2],
         elevators[0],
-        elevators[1]
+        elevators[1],
     ]
 
-    assert scheduler.select_elevator(
-        passenger
-    ) is elevators[2]
+    assert scheduler.select_elevator(passenger) is elevators[2]
 
 
 # ========================================================
@@ -686,21 +654,19 @@ def test_only_eligible_elevators_considered(
     passenger
 ):
     """
-    Verify that an ineligible elevator cannot
-    be selected even when it has the lowest cost.
+    Verify that an ineligible elevator cannot be
+    selected even when it has a lower cost.
     """
     add_onboard_passengers(elevators[1], 5)
     add_onboard_passengers(elevators[2], 2)
 
-    # Elevator 0 is empty but ineligible.
+    # Elevator 0 has cost zero but is ineligible.
     mock_system.eligible_elevators.return_value = [
         elevators[1],
-        elevators[2]
+        elevators[2],
     ]
 
-    assert scheduler.select_elevator(
-        passenger
-    ) is elevators[2]
+    assert scheduler.select_elevator(passenger) is elevators[2]
 
 
 def test_eligibility_checked_for_each_request(
@@ -709,19 +675,19 @@ def test_eligibility_checked_for_each_request(
     elevators
 ):
     """
-    Verify that eligibility is retrieved separately
-    for every incoming passenger request.
+    Verify that eligibility is checked separately
+    for each incoming passenger.
     """
     passengers = [
         Mock(id="P1"),
         Mock(id="P2"),
-        Mock(id="P3")
+        Mock(id="P3"),
     ]
 
     mock_system.eligible_elevators.side_effect = [
         [elevators[0]],
         [elevators[2]],
-        [elevators[1]]
+        [elevators[1]],
     ]
 
     selected = [
@@ -732,7 +698,7 @@ def test_eligibility_checked_for_each_request(
     assert selected == [
         elevators[0],
         elevators[2],
-        elevators[1]
+        elevators[1],
     ]
 
     assert mock_system.eligible_elevators.call_count == 3
@@ -744,8 +710,8 @@ def test_no_eligible_elevators(
     passenger
 ):
     """
-    Verify that selection raises ValueError
-    when no elevators are eligible.
+    Verify that the inherited selection algorithm
+    raises ValueError when no elevators are eligible.
     """
     mock_system.eligible_elevators.return_value = []
 
@@ -766,10 +732,9 @@ def test_selection_does_not_register_passenger(
     passenger
 ):
     """
-    Verify that the scheduler does not register
-    passengers with elevators.
+    Verify that selection does not register passengers.
 
-    Passenger registration remains System's responsibility.
+    Registration remains System's responsibility.
     """
     scheduler.select_elevator(passenger)
 
@@ -783,8 +748,8 @@ def test_selection_does_not_modify_elevator_state(
     passenger
 ):
     """
-    Verify that selecting an elevator does not
-    change elevator position or direction.
+    Verify that selection does not modify
+    elevator position or direction.
     """
     for i, elevator in enumerate(elevators):
         elevator.current_floor = i * 10
@@ -809,8 +774,8 @@ def test_cost_does_not_modify_passenger_collections(
     passenger
 ):
     """
-    Verify that evaluating cost does not remove
-    passengers from onboard or waiting collections.
+    Verify that cost evaluation does not remove
+    onboard or waiting passengers.
     """
     elevator = elevators[0]
 
@@ -827,96 +792,7 @@ def test_cost_does_not_modify_passenger_collections(
 
 
 # ========================================================
-# Deterministic behavior
-# ========================================================
-
-def test_repeated_selection_same_state(
-    scheduler,
-    elevators,
-    passenger
-):
-    """
-    Verify that repeated selections produce
-    the same result when elevator state is unchanged.
-    """
-    add_onboard_passengers(elevators[0], 5)
-    add_onboard_passengers(elevators[1], 1)
-    add_onboard_passengers(elevators[2], 3)
-
-    first = scheduler.select_elevator(passenger)
-    second = scheduler.select_elevator(passenger)
-    third = scheduler.select_elevator(passenger)
-
-    assert first is second is third
-    assert first is elevators[1]
-
-
-def test_independent_scheduler_instances(
-    mock_system,
-    elevators,
-    passenger
-):
-    """
-    Verify that two scheduler instances produce
-    identical selections given the same System state.
-    """
-    scheduler1 = OnboardPassengerCountScheduler(mock_system)
-    scheduler2 = OnboardPassengerCountScheduler(mock_system)
-
-    add_onboard_passengers(elevators[0], 5)
-    add_onboard_passengers(elevators[1], 1)
-    add_onboard_passengers(elevators[2], 3)
-
-    assert scheduler1.select_elevator(passenger) is elevators[1]
-    assert scheduler2.select_elevator(passenger) is elevators[1]
-
-
-# ========================================================
-# Reset behavior
-# ========================================================
-
-def test_reset_inherited_from_base_scheduler(scheduler):
-    """
-    Verify that the scheduler inherits the default
-    reset() implementation from BaseScheduler.
-
-    The scheduler maintains no assignment history.
-    """
-    assert (
-        scheduler.reset.__func__
-        is BaseScheduler.reset
-    )
-
-
-def test_reset_preserves_system_reference(
-    scheduler,
-    mock_system
-):
-    """
-    Verify that reset() preserves the original
-    System reference.
-    """
-    scheduler.reset()
-
-    assert scheduler.system is mock_system
-
-
-def test_reset_is_idempotent(scheduler):
-    """
-    Verify that repeated reset calls do not
-    change scheduler state.
-    """
-    original_state = scheduler.__dict__.copy()
-
-    scheduler.reset()
-    scheduler.reset()
-    scheduler.reset()
-
-    assert scheduler.__dict__ == original_state
-
-
-# ========================================================
-# Additional edge cases
+# Dynamic onboard changes
 # ========================================================
 
 def test_cost_after_passenger_dropoff(
@@ -925,8 +801,7 @@ def test_cost_after_passenger_dropoff(
     passenger
 ):
     """
-    Verify that removing an onboard passenger
-    reduces the cost immediately.
+    Removing an onboard passenger reduces cost immediately.
 
     The scheduler must not cache previous counts.
     """
@@ -947,8 +822,7 @@ def test_cost_after_new_passenger_boards(
     passenger
 ):
     """
-    Verify that adding a new onboard passenger
-    immediately increases the cost.
+    Adding an onboard passenger increases cost immediately.
     """
     elevator = elevators[0]
 
@@ -967,30 +841,111 @@ def test_onboard_count_independent_of_destination_order(
     passenger
 ):
     """
-    Verify that onboard count depends on passenger
-    count rather than destination-floor ordering.
+    Cost depends on passenger count, not destination order.
     """
     elevator = elevators[0]
 
     add_onboard_passengers(
-        elevator,
-        2,
-        direction="up",
-        destination=18
+        elevator, 2, "up", destination=18
     )
-
     add_onboard_passengers(
-        elevator,
-        1,
-        direction="up",
-        destination=5
+        elevator, 1, "up", destination=5
     )
-
     add_onboard_passengers(
-        elevator,
-        3,
-        direction="down",
-        destination=2
+        elevator, 3, "down", destination=2
     )
 
     assert scheduler.cost(elevator, passenger) == 6
+
+
+# ========================================================
+# Deterministic behavior
+# ========================================================
+
+def test_repeated_selection_same_state(
+    scheduler,
+    elevators,
+    passenger
+):
+    """
+    Repeated selection produces the same result
+    when elevator state and eligibility are unchanged.
+    """
+    add_onboard_passengers(elevators[0], 5)
+    add_onboard_passengers(elevators[1], 1)
+    add_onboard_passengers(elevators[2], 3)
+
+    first = scheduler.select_elevator(passenger)
+    second = scheduler.select_elevator(passenger)
+    third = scheduler.select_elevator(passenger)
+
+    assert first is second is third
+    assert first is elevators[1]
+
+
+def test_independent_scheduler_instances(
+    mock_system,
+    elevators,
+    passenger
+):
+    """
+    Verify that independently constructed schedulers
+    produce identical results when attached to
+    the same System.
+    """
+    scheduler1 = OnboardPassengerCountScheduler()
+    scheduler2 = OnboardPassengerCountScheduler()
+
+    scheduler1.set_system(mock_system)
+    scheduler2.set_system(mock_system)
+
+    add_onboard_passengers(elevators[0], 5)
+    add_onboard_passengers(elevators[1], 1)
+    add_onboard_passengers(elevators[2], 3)
+
+    assert scheduler1.select_elevator(passenger) is elevators[1]
+    assert scheduler2.select_elevator(passenger) is elevators[1]
+
+    assert scheduler1 is not scheduler2
+    assert scheduler1.system is mock_system
+    assert scheduler2.system is mock_system
+
+
+# ========================================================
+# Reset behavior
+# ========================================================
+
+def test_reset_inherited_from_base_scheduler(scheduler):
+    """
+    Verify that the stateless scheduler inherits
+    BaseScheduler.reset().
+    """
+    assert (
+        scheduler.reset.__func__
+        is BaseScheduler.reset
+    )
+
+
+def test_reset_preserves_system_reference(
+    scheduler,
+    mock_system
+):
+    """
+    Reset must preserve the original System reference.
+    """
+    scheduler.reset()
+
+    assert scheduler.system is mock_system
+
+
+def test_reset_is_idempotent(scheduler):
+    """
+    Repeated resets must not change scheduler state.
+    """
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.reset()
+    scheduler.reset()
+    scheduler.reset()
+
+    assert scheduler.__dict__ == original_state

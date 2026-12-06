@@ -100,7 +100,7 @@ def mock_system():
     """
     Create a mocked System with three elevators.
 
-    All schedulers receive a System reference.
+    Schedulers receive a System reference through set_system().
 
     The elevators are mocked because these tests focus
     on registry behavior, construction, inheritance,
@@ -282,15 +282,16 @@ def test_returned_scheduler_can_be_instantiated(
 ):
     """
     Verify that every registered scheduler can be
-    constructed with a System instance.
+    constructed without a System argument.
 
     The scheduler must retain the original System
     reference.
     """
     scheduler_class = get_scheduler(name)
 
-    scheduler = scheduler_class(mock_system)
+    scheduler = scheduler_class()
 
+    scheduler.set_system(mock_system)
     assert isinstance(scheduler, expected_class)
     assert isinstance(scheduler, BaseScheduler)
     assert scheduler.system is mock_system
@@ -310,7 +311,7 @@ def test_get_scheduler_does_not_create_instance(
     scheduler constructors.
     """
 
-    def fail_if_called(self, system):
+    def fail_if_called(self):
         raise AssertionError(
             "Scheduler constructor should not be called"
         )
@@ -333,8 +334,8 @@ def test_round_robin_initial_index(mock_system):
     Verify that round-robin scheduling starts at
     elevator index zero.
     """
-    scheduler = RoundRobinScheduler(mock_system)
-
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(mock_system)
     assert scheduler.next_elevator == 0
     assert scheduler.system is mock_system
 
@@ -343,8 +344,8 @@ def test_least_recently_assigned_initial_counter(mock_system):
     """
     Verify that the assignment counter starts at zero.
     """
-    scheduler = LeastRecentlyAssignedScheduler(mock_system)
-
+    scheduler = LeastRecentlyAssignedScheduler()
+    scheduler.set_system(mock_system)
     assert scheduler.assignment_count == 0
 
 
@@ -356,8 +357,8 @@ def test_least_recently_assigned_initial_history(mock_system):
     This indicates that they have never been assigned
     a passenger.
     """
-    scheduler = LeastRecentlyAssignedScheduler(mock_system)
-
+    scheduler = LeastRecentlyAssignedScheduler()
+    scheduler.set_system(mock_system)
     assert scheduler.last_assigned == {
         0: -1,
         1: -1,
@@ -373,8 +374,9 @@ def test_least_recently_assigned_single_elevator():
     system = Mock()
     system.elevators = [Mock(id=0)]
 
-    scheduler = LeastRecentlyAssignedScheduler(system)
+    scheduler = LeastRecentlyAssignedScheduler()
 
+    scheduler.set_system(system)
     assert scheduler.assignment_count == 0
     assert scheduler.last_assigned == {0: -1}
 
@@ -418,8 +420,9 @@ def test_cost_based_scheduler_inherited_selection(
     Individual schedulers should not duplicate
     eligibility checks or minimum-cost selection.
     """
-    scheduler = scheduler_class(mock_system)
+    scheduler = scheduler_class()
 
+    scheduler.set_system(mock_system)
     assert (
         scheduler.select_elevator.__func__
         is CostBasedScheduler.select_elevator
@@ -438,8 +441,9 @@ def test_cost_based_scheduler_implements_cost(
     Verify that each concrete cost-based scheduler
     implements its own cost() method.
     """
-    scheduler = scheduler_class(mock_system)
+    scheduler = scheduler_class()
 
+    scheduler.set_system(mock_system)
     assert (
         scheduler.cost.__func__
         is scheduler_class.cost
@@ -514,8 +518,9 @@ def test_total_time_scheduler_inherited_methods(mock_system):
 
     Elevator selection comes from CostBasedScheduler.
     """
-    scheduler = EstimatedTotalTimeScheduler(mock_system)
+    scheduler = EstimatedTotalTimeScheduler()
 
+    scheduler.set_system(mock_system)
     assert (
         scheduler.estimate_wait_time.__func__
         is EstimatedWaitTimeScheduler.estimate_wait_time
@@ -571,8 +576,8 @@ def test_registered_scheduler_has_reset(
     Stateful schedulers override reset().
     Stateless schedulers inherit BaseScheduler.reset().
     """
-    scheduler = get_scheduler(name)(mock_system)
-
+    scheduler = get_scheduler(name)()
+    scheduler.set_system(mock_system)
     assert isinstance(scheduler, expected_class)
     assert callable(scheduler.reset)
 
@@ -591,8 +596,8 @@ def test_scheduler_reset_preserves_system(
     """
     Reset must not replace the System reference.
     """
-    scheduler = expected_class(mock_system)
-
+    scheduler = expected_class()
+    scheduler.set_system(mock_system)
     original_system = scheduler.system
 
     scheduler.reset()
@@ -613,8 +618,8 @@ def test_stateless_scheduler_reset_is_noop(
     Stateless cost-based schedulers must preserve
     their configuration when reset is called.
     """
-    scheduler = scheduler_class(mock_system)
-
+    scheduler = scheduler_class()
+    scheduler.set_system(mock_system)
     original_state = scheduler.__dict__.copy()
 
     scheduler.reset()
@@ -631,8 +636,9 @@ def test_round_robin_reset_through_registry(mock_system):
         "round_robin_scheduler"
     )
 
-    scheduler = scheduler_class(mock_system)
+    scheduler = scheduler_class()
 
+    scheduler.set_system(mock_system)
     scheduler.next_elevator = 2
 
     scheduler.reset()
@@ -651,8 +657,9 @@ def test_least_recently_assigned_reset_through_registry(
         "least_recently_assigned_scheduler"
     )
 
-    scheduler = scheduler_class(mock_system)
+    scheduler = scheduler_class()
 
+    scheduler.set_system(mock_system)
     scheduler.assignment_count = 10
     scheduler.last_assigned = {
         0: 5,
@@ -678,7 +685,8 @@ def test_reset_does_not_modify_elevators(mock_system):
     Elevator reset remains System's responsibility.
     """
     for _, scheduler_class in REGISTERED_SCHEDULERS:
-        scheduler = scheduler_class(mock_system)
+        scheduler = scheduler_class()
+        scheduler.set_system(mock_system)
         scheduler.reset()
 
     for elevator in mock_system.elevators:
@@ -834,7 +842,7 @@ def test_get_schedulers_does_not_instantiate(monkeypatch):
     Construction remains the caller's responsibility.
     """
 
-    def fail_if_called(self, system):
+    def fail_if_called(self):
         raise AssertionError(
             "Unexpected scheduler construction"
         )
@@ -936,3 +944,26 @@ def test_get_schedulers_does_not_modify_input():
     get_schedulers(names)
 
     assert names == original
+
+
+@pytest.mark.parametrize(
+    "name,expected_class",
+    REGISTERED_SCHEDULERS
+)
+def test_registered_scheduler_starts_unattached(name, expected_class):
+    """Registry classes construct without System and attach later."""
+    scheduler = get_scheduler(name)()
+
+    assert isinstance(scheduler, expected_class)
+    assert scheduler.system is None
+
+
+def test_registry_scheduler_attachment_rejects_second_system(mock_system):
+    """A scheduler cannot be attached to a different System."""
+    scheduler = get_scheduler("round_robin_scheduler")()
+    scheduler.set_system(mock_system)
+
+    with pytest.raises(ValueError, match="already attached"):
+        scheduler.set_system(Mock())
+
+    assert scheduler.system is mock_system

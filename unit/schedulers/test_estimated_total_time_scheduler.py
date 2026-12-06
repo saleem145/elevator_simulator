@@ -6,13 +6,13 @@ import pytest
 from src.schedulers.base_scheduler import BaseScheduler
 from src.schedulers.cost_based_scheduler import CostBasedScheduler
 from src.schedulers.estimated_wait_time_scheduler import (
-    EstimatedWaitTimeScheduler
+    EstimatedWaitTimeScheduler,
 )
 from src.schedulers.estimated_travel_time_scheduler import (
-    EstimatedTravelTimeScheduler
+    EstimatedTravelTimeScheduler,
 )
 from src.schedulers.estimated_total_time_scheduler import (
-    EstimatedTotalTimeScheduler
+    EstimatedTotalTimeScheduler,
 )
 
 
@@ -48,18 +48,32 @@ def mock_system(elevators):
     system.elevators = elevators
     system.eligible_elevators.return_value = elevators
     system.current_time = 0
+
     return system
 
 
 @pytest.fixture
 def scheduler(mock_system):
-    """Create a fresh total-time scheduler."""
-    return EstimatedTotalTimeScheduler(mock_system)
+    """
+    Create a fresh EstimatedTotalTimeScheduler.
+
+    The scheduler is constructed without a System
+    argument and attached using set_system().
+    """
+    scheduler = EstimatedTotalTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    return scheduler
 
 
 @pytest.fixture
 def passenger():
-    """Create a mocked passenger request."""
+    """
+    Create a mocked passenger request.
+
+    The individual estimators are mocked in most tests,
+    so passenger attributes are unnecessary.
+    """
     return Mock()
 
 
@@ -71,28 +85,38 @@ def test_initialization(scheduler, mock_system):
     """
     Verify that EstimatedTotalTimeScheduler inherits
     from both estimation schedulers and CostBasedScheduler.
+
+    The System reference is attached after construction.
     """
     assert isinstance(scheduler, BaseScheduler)
     assert isinstance(scheduler, CostBasedScheduler)
     assert isinstance(scheduler, EstimatedWaitTimeScheduler)
     assert isinstance(scheduler, EstimatedTravelTimeScheduler)
+
     assert scheduler.system is mock_system
 
 
-def test_constructor_calls_base_scheduler_once(
-    mock_system,
-    monkeypatch
-):
+def test_constructor_calls_base_scheduler_once(monkeypatch):
     """
-    Verify cooperative multiple inheritance initializes
-    BaseScheduler exactly once.
+    Verify cooperative multiple inheritance.
+
+    EstimatedTotalTimeScheduler inherits from both
+    EstimatedWaitTimeScheduler and
+    EstimatedTravelTimeScheduler.
+
+    Both parents ultimately inherit CostBasedScheduler
+    and BaseScheduler.
+
+    Python's method resolution order must ensure that
+    BaseScheduler.__init__() executes exactly once.
     """
     calls = []
+
     original_init = BaseScheduler.__init__
 
-    def track_init(self, system):
-        calls.append(system)
-        original_init(self, system)
+    def track_init(self):
+        calls.append(self)
+        original_init(self)
 
     monkeypatch.setattr(
         BaseScheduler,
@@ -100,18 +124,28 @@ def test_constructor_calls_base_scheduler_once(
         track_init
     )
 
-    scheduler = EstimatedTotalTimeScheduler(mock_system)
+    scheduler = EstimatedTotalTimeScheduler()
 
-    assert calls == [mock_system]
-    assert scheduler.system is mock_system
+    assert calls == [scheduler]
+    assert scheduler.system is None
 
 
 def test_method_resolution_order():
     """
     Verify the expected method resolution order.
 
-    CostBasedScheduler now sits between the estimation
+    CostBasedScheduler sits between the estimation
     schedulers and BaseScheduler.
+
+    Expected:
+
+      1. EstimatedTotalTimeScheduler
+      2. EstimatedWaitTimeScheduler
+      3. EstimatedTravelTimeScheduler
+      4. CostBasedScheduler
+      5. BaseScheduler
+      6. ABC
+      7. object
     """
     assert EstimatedTotalTimeScheduler.__mro__ == (
         EstimatedTotalTimeScheduler,
@@ -120,14 +154,14 @@ def test_method_resolution_order():
         CostBasedScheduler,
         BaseScheduler,
         ABC,
-        object
+        object,
     )
 
 
 def test_inherited_estimation_methods(scheduler):
     """
     Verify that waiting-time and travel-time estimation
-    are inherited from the correct parent classes.
+    methods are inherited from their respective parents.
     """
     assert (
         scheduler.estimate_wait_time.__func__
@@ -152,8 +186,8 @@ def test_inherited_estimation_methods(scheduler):
 
 def test_inherits_shared_elevator_selection(scheduler):
     """
-    Verify that select_elevator() comes from
-    CostBasedScheduler rather than being duplicated.
+    Verify that select_elevator() is inherited from
+    CostBasedScheduler rather than duplicated.
     """
     assert (
         scheduler.select_elevator.__func__
@@ -186,6 +220,125 @@ def test_total_time_cost_is_concrete_override(scheduler):
 
 
 # ========================================================
+# Deferred System attachment
+# ========================================================
+
+def test_constructor_starts_without_system():
+    """
+    Verify that the scheduler can be constructed
+    independently of System.
+    """
+    scheduler = EstimatedTotalTimeScheduler()
+
+    assert scheduler.system is None
+
+
+def test_set_system_attaches_reference(mock_system):
+    """
+    Verify that set_system() stores the exact
+    System instance supplied by the caller.
+    """
+    scheduler = EstimatedTotalTimeScheduler()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_rejects_none():
+    """
+    Verify that None cannot be attached as System.
+
+    A failed attachment must leave the scheduler
+    unattached.
+    """
+    scheduler = EstimatedTotalTimeScheduler()
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        scheduler.set_system(None)
+
+    assert scheduler.system is None
+
+
+def test_set_system_rejects_different_system(mock_system):
+    """
+    Verify that an attached scheduler cannot be
+    attached to another System.
+    """
+    scheduler = EstimatedTotalTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    other_system = Mock()
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        scheduler.set_system(other_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_same_system_is_idempotent(mock_system):
+    """
+    Verify that attaching the same System repeatedly
+    does not modify scheduler state.
+    """
+    scheduler = EstimatedTotalTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.__dict__ == original_state
+    assert scheduler.system is mock_system
+
+
+def test_selection_after_deferred_attachment(
+    mock_system,
+    elevators,
+    passenger,
+    monkeypatch
+):
+    """
+    Verify that the scheduler can select an elevator
+    after System has been attached.
+
+    Estimated total costs:
+      E0 = 20
+      E1 = 5
+      E2 = 10
+
+    Expected: E1.
+    """
+    scheduler = EstimatedTotalTimeScheduler()
+
+    assert scheduler.system is None
+
+    scheduler.set_system(mock_system)
+
+    costs = {
+        0: 20,
+        1: 5,
+        2: 10,
+    }
+
+    monkeypatch.setattr(
+        scheduler,
+        "estimate_total_time",
+        lambda e, p: costs[e.id]
+    )
+
+    selected = scheduler.select_elevator(passenger)
+
+    assert selected is elevators[1]
+
+
+# ========================================================
 # Total-time estimation
 # ========================================================
 
@@ -213,6 +366,9 @@ def test_estimate_total_time(
     """
     Verify that total time equals waiting time plus
     travel time for different numeric inputs.
+
+    Both estimators must receive the same elevator
+    and passenger objects.
     """
     elevator = elevators[0]
 
@@ -256,7 +412,8 @@ def test_estimate_total_time_calls_both_estimators(
     monkeypatch
 ):
     """
-    Verify that each estimator is called exactly once.
+    Verify that both estimation methods are called
+    exactly once.
     """
     elevator = elevators[0]
 
@@ -300,6 +457,9 @@ def test_estimate_total_time_uses_same_passenger(
     """
     Verify that both estimators receive the same
     elevator and passenger objects.
+
+    The waiting-time estimator is called first,
+    followed by the travel-time estimator.
     """
     received = []
 
@@ -383,6 +543,13 @@ def test_selection_uses_concrete_total_time_cost(
     """
     Verify that CostBasedScheduler.select_elevator()
     dispatches to EstimatedTotalTimeScheduler.cost().
+
+    Costs:
+      E0 = 8
+      E1 = 2
+      E2 = 5
+
+    Expected: E1.
     """
     costs = {
         0: 8,
@@ -429,7 +596,7 @@ def test_select_elevator_minimum_total_time(
     Elevator 1: Wait 8, Travel 10, Total 18
     Elevator 2: Wait 5, Travel 15, Total 20
 
-    Elevator 1 should be selected.
+    Expected: Elevator 1.
     """
     waiting_times = {
         0: 2,
@@ -469,6 +636,12 @@ def test_wait_time_alone_does_not_determine_selection(
     """
     Verify that the smallest waiting time does not
     necessarily produce the smallest total time.
+
+    E0: Wait 1, Travel 30, Total 31
+    E1: Wait 10, Travel 5, Total 15
+    E2: Wait 8, Travel 15, Total 23
+
+    Expected: E1.
     """
     waiting_times = {
         0: 1,
@@ -508,6 +681,12 @@ def test_travel_time_alone_does_not_determine_selection(
     """
     Verify that the smallest travel time does not
     necessarily produce the smallest total time.
+
+    E0: Wait 20, Travel 5, Total 25
+    E1: Wait 2, Travel 12, Total 14
+    E2: Wait 10, Travel 10, Total 20
+
+    Expected: E1.
     """
     waiting_times = {
         0: 20,
@@ -744,7 +923,8 @@ def test_empty_system():
     system.elevators = []
     system.eligible_elevators.return_value = []
 
-    scheduler = EstimatedTotalTimeScheduler(system)
+    scheduler = EstimatedTotalTimeScheduler()
+    scheduler.set_system(system)
 
     with pytest.raises(
         ValueError,
@@ -851,9 +1031,15 @@ def test_independent_scheduler_instances(
     """
     Verify that separate scheduler instances produce
     identical results given identical state.
+
+    Both schedulers are constructed independently
+    and attached to the same System.
     """
-    scheduler1 = EstimatedTotalTimeScheduler(mock_system)
-    scheduler2 = EstimatedTotalTimeScheduler(mock_system)
+    scheduler1 = EstimatedTotalTimeScheduler()
+    scheduler2 = EstimatedTotalTimeScheduler()
+
+    scheduler1.set_system(mock_system)
+    scheduler2.set_system(mock_system)
 
     assert scheduler1 is not scheduler2
     assert scheduler1.system is mock_system

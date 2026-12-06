@@ -1,7 +1,7 @@
 import pandas as pd
 
 from .elevator import Elevator
-from .schedulers import get_scheduler
+from .schedulers.base_scheduler import BaseScheduler
 
 
 class System:
@@ -33,11 +33,18 @@ class System:
 
     Transfers between elevators are not supported.
 
-    The scheduler receives a reference to System, allowing
-    it to inspect elevators and retrieve eligible elevators
-    for each passenger request.
+    The scheduler is constructed outside System and passed
+    into the constructor as an instantiated BaseScheduler.
 
-    The simulation is designed to run once per instance.
+    System attaches itself to the scheduler using
+    scheduler.set_system(self).
+
+    This supports schedulers with custom configuration,
+    including WeightedCostBasedScheduler.
+
+    The simulation automatically resets its state after
+    successful completion, allowing repeated runs with
+    different scheduler parameters.
     """
 
     # --------------------------------------------------------
@@ -82,22 +89,33 @@ class System:
 
         Args:
             elevators:
-                Collection of already instantiated Elevator objects.
+                Collection of already instantiated
+                Elevator objects.
 
-                Each elevator defines its own capacity,
-                initial floor, direction heuristic,
-                and served floors.
+                Each elevator defines its own:
+                  - Passenger capacity.
+                  - Initial floor.
+                  - Direction-selection heuristic.
+                  - Served floors.
 
             scheduler:
-                Name of the elevator scheduling algorithm.
+                An instantiated BaseScheduler object.
+
+                The scheduler must be constructed
+                independently of System.
+
+                System attaches itself to the scheduler
+                using set_system().
 
         Raises:
             ValueError:
                 If no elevators are supplied, elevator IDs
-                are invalid, or the scheduler is unknown.
+                are invalid, or the scheduler is already
+                attached to another System.
 
             TypeError:
-                If any supplied object is not an Elevator.
+                If an elevator is not an Elevator instance
+                or scheduler is not a BaseScheduler instance.
         """
 
         # ----------------------------------------------------
@@ -143,46 +161,53 @@ class System:
         self.num_elevators = len(self.elevators)
 
         # ----------------------------------------------------
-        # Resolve scheduler
+        # Validate scheduler
         # ----------------------------------------------------
 
-        # Convert the scheduler name to its implementation class.
-        scheduler_class = get_scheduler(scheduler)
-
-        if scheduler_class is None:
-            raise ValueError(
-                "Must specify valid scheduler"
+        # System now accepts an instantiated scheduler
+        # rather than a scheduler name.
+        #
+        # This allows schedulers to be configured before
+        # System construction.
+        if not isinstance(scheduler, BaseScheduler):
+            raise TypeError(
+                "Scheduler must be a BaseScheduler instance"
             )
-
-        # ----------------------------------------------------
-        # Initialize scheduler
-        # ----------------------------------------------------
-
-        # The scheduler receives a reference to System
-        # rather than the elevator collection.
-        #
-        # This allows scheduling algorithms to access:
-        #
-        #   self.system.elevators
-        #   self.system.can_serve(passenger)
-        #   self.system.eligible_elevators(passenger)
-        #
-        # System remains responsible for registering
-        # passengers with their assigned elevators.
-        #
-        # The scheduler only selects an eligible elevator.
-        self.scheduler = scheduler_class(self)
 
         # ----------------------------------------------------
         # Initialize simulation state
         # ----------------------------------------------------
 
-        # Current discrete simulation time.
+        # Initialize simulation state before attaching
+        # the scheduler.
+        #
+        # This ensures System.current_time is available
+        # to schedulers during set_system().
         self.current_time = 0
 
-        # Prevent repeated execution of the same simulation.
+        # Prevent overlapping simulation executions.
         self.has_run = False
 
+        # ----------------------------------------------------
+        # Attach scheduler to System
+        # ----------------------------------------------------
+
+        # Attach System to the scheduler.
+        #
+        # BaseScheduler.set_system() validates that the
+        # scheduler is not attached to another System.
+        #
+        # Stateful schedulers may override set_system()
+        # to initialize their internal assignment state.
+        #
+        # WeightedCostBasedScheduler propagates the System
+        # reference to its component schedulers.
+        scheduler.set_system(self)
+
+        # Retain the supplied scheduler instance.
+        #
+        # No new scheduler object is constructed.
+        self.scheduler = scheduler
 
     # --------------------------------------------------------
     # System reset
@@ -193,30 +218,56 @@ class System:
         Reset the simulation so it can be run again.
 
         Restores:
-        - System simulation clock.
-        - Simulation execution status.
-        - Elevator states.
-        - Scheduler assignment history.
+          - Passenger lifecycle state, if requests supplied.
+          - Elevator states.
+          - Scheduler assignment history.
+          - Simulation clock.
+          - Simulation execution status.
 
-        Configuration is preserved.
+        Configuration is preserved, including:
+          - Elevator definitions.
+          - Scheduler instance.
+          - Scheduler weights and other parameters.
         """
 
-        # Reset requests.
-        if not requests is None:
+        # ----------------------------------------------------
+        # Reset passengers
+        # ----------------------------------------------------
+
+        if requests is not None:
             for passenger in requests:
                 passenger.reset()
 
-        # Reset elevators.
+        # ----------------------------------------------------
+        # Reset elevators
+        # ----------------------------------------------------
+
         for elevator in self.elevators:
             elevator.reset()
 
-        # Reset scheduler.
+        # ----------------------------------------------------
+        # Reset scheduler
+        # ----------------------------------------------------
+
+        # Stateful schedulers clear their assignment
+        # history.
+        #
+        # Stateless schedulers perform no action.
+        #
+        # Weighted schedulers reset their components
+        # while preserving configured weights.
         self.scheduler.reset()
 
-        # Reset simulation clock.
+        # ----------------------------------------------------
+        # Reset simulation clock
+        # ----------------------------------------------------
+
         self.current_time = 0
 
-        # Allow another run.
+        # ----------------------------------------------------
+        # Reset execution status
+        # ----------------------------------------------------
+
         self.has_run = False
 
     # --------------------------------------------------------
@@ -227,16 +278,16 @@ class System:
         """
         Return the scheduler currently used by the system.
 
-        The scheduler is instantiated during System
-        initialization and retains a reference to System.
-
-        This method returns the existing scheduler instance,
-        not the scheduler class or a new instance.
+        The scheduler is constructed outside System
+        and attached during initialization.
 
         Returns:
             BaseScheduler:
                 The scheduler responsible for assigning
                 passenger requests to elevators.
+
+        The existing scheduler instance is returned.
+        No new instance is constructed.
         """
 
         return self.scheduler
@@ -330,14 +381,18 @@ class System:
                 serve the passenger.
         """
 
-        # Select an elevator using the configured scheduler.
-        #
+        # ----------------------------------------------------
+        # Select elevator
+        # ----------------------------------------------------
+
         # The scheduler uses System.eligible_elevators()
         # to determine which elevators can serve the journey.
         elevator = self.scheduler.select_elevator(passenger)
 
-        # Register the passenger with the selected elevator.
-        #
+        # ----------------------------------------------------
+        # Register passenger
+        # ----------------------------------------------------
+
         # Elevator.add_waiting_passenger() validates that
         # the source and destination are served.
         elevator.add_waiting_passenger(passenger)
@@ -372,7 +427,10 @@ class System:
                 system's simulation clock.
         """
 
-        # Ensure updates occur in chronological order.
+        # ----------------------------------------------------
+        # Validate simulation time
+        # ----------------------------------------------------
+
         if current_time != self.current_time:
             raise ValueError(
                 "Unexpected simulation time"
@@ -380,7 +438,10 @@ class System:
 
         events = []
 
-        # Advance every elevator exactly once.
+        # ----------------------------------------------------
+        # Update elevators
+        # ----------------------------------------------------
+
         for elevator in self.elevators:
 
             event = elevator.update(current_time)
@@ -391,8 +452,7 @@ class System:
                 **event
             })
 
-        # Advance the simulation clock after all elevators
-        # have completed their updates.
+        # Advance simulation clock.
         self.current_time += 1
 
         return events
@@ -476,7 +536,7 @@ class System:
         # Validate simulation state
         # ----------------------------------------------------
 
-        # Prevent multiple runs on the same System instance.
+        # Prevent multiple runs without resetting.
         if self.has_run or self.current_time != 0:
             raise ValueError(
                 "Simulation has already started"
@@ -491,8 +551,6 @@ class System:
         # Sort passenger requests
         # ----------------------------------------------------
 
-        # Sort requests by arrival time.
-        #
         # Python's sort is stable, so requests with identical
         # arrival times retain their original relative order.
         requests = sorted(
@@ -504,7 +562,6 @@ class System:
         # Validate passenger requests
         # ----------------------------------------------------
 
-        # Track passenger IDs to detect duplicates.
         ids = set()
 
         for passenger in requests:
@@ -533,9 +590,6 @@ class System:
 
             # Verify that at least one elevator can serve
             # the complete passenger journey directly.
-            #
-            # This also rejects journeys requiring a transfer,
-            # since transfers are not currently supported.
             if not self.can_serve(passenger):
                 raise ValueError(
                     "No elevator can serve this passenger "
@@ -543,32 +597,27 @@ class System:
                 )
 
         # ----------------------------------------------------
-        # Initialize local simulation records
+        # Initialize simulation records
         # ----------------------------------------------------
 
         # Maintain one list of records per elevator.
-        #
-        # Records are stored as dictionaries during simulation
-        # and converted into DataFrames after completion.
         elevator_logs = [
             [] for _ in range(self.num_elevators)
         ]
 
-        # Map passenger IDs to their assigned elevator IDs.
+        # Map passenger IDs to assigned elevator IDs.
         passenger_elevators = {}
 
-        # Index of the next request to activate.
+        # Index of next request to activate.
         next_request = 0
 
-        # Mark the simulation as started.
+        # Mark simulation as started.
         self.has_run = True
 
         # ----------------------------------------------------
         # Main simulation loop
         # ----------------------------------------------------
 
-        # Continue while unprocessed requests remain
-        # or elevators still have pending work.
         while (
             next_request < len(requests)
             or self.has_pending_work()
@@ -596,20 +645,20 @@ class System:
 
                 passenger = requests[next_request]
 
-                # Select an elevator and register the passenger.
+                # Select an elevator and register passenger.
                 elevator = self.assign_elevator(passenger)
 
-                # Record the assignment for final reporting.
+                # Record elevator assignment.
                 passenger_elevators[passenger.id] = elevator.id
 
                 next_request += 1
 
             # ------------------------------------------------
-            # Advance all elevators
+            # Advance elevators
             # ------------------------------------------------
 
-            # Save the current time before update(),
-            # since update() increments the system clock.
+            # Save current time before update(),
+            # since update() increments the clock.
             current_time = self.current_time
 
             events = self.update(current_time)
@@ -618,10 +667,6 @@ class System:
             # Record elevator states
             # ------------------------------------------------
 
-            # Record the state of each elevator after its update.
-            #
-            # Waiting counts include passengers assigned
-            # to the elevator at all pickup floors.
             for i, (elevator, event) in enumerate(
                 zip(self.elevators, events)
             ):
@@ -650,8 +695,6 @@ class System:
         # Verify simulation completion
         # ----------------------------------------------------
 
-        # Every accepted passenger must have completed
-        # their journey.
         if not all(p.is_completed for p in requests):  # pragma: no cover
             raise RuntimeError(
                 "Simulation ended with incomplete passengers"
@@ -697,15 +740,17 @@ class System:
         )
 
         # ----------------------------------------------------
-        # Reset passengers
+        # Reset simulation
         # ----------------------------------------------------
 
+        # Reset passengers, elevators, scheduler,
+        # simulation clock, and execution status.
+        #
+        # This permits repeated runs using the same
+        # System and scheduler instances.
         self.reset(requests)
 
         # Return results to the calling script.
-        #
-        # CSV writing, statistics, and visualization
-        # remain outside System.
         return elevator_dfs, passenger_df
 
     # --------------------------------------------------------

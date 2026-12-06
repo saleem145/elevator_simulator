@@ -1,3 +1,4 @@
+
 from unittest.mock import Mock
 
 import pytest
@@ -14,7 +15,7 @@ def mock_system():
     """
     Create a mocked System containing three elevators.
 
-    BaseScheduler receives a System instance rather than
+    BaseScheduler is attached to a System instance rather than
     an elevator collection.
 
     A mock is sufficient because the base scheduler only
@@ -62,7 +63,7 @@ def test_cannot_instantiate_base_scheduler(mock_system):
         TypeError,
         match="abstract"
     ):
-        BaseScheduler(mock_system)
+        BaseScheduler()
 
 
 def test_incomplete_subclass(mock_system):
@@ -81,7 +82,7 @@ def test_incomplete_subclass(mock_system):
         TypeError,
         match="abstract"
     ):
-        IncompleteScheduler(mock_system)
+        IncompleteScheduler()
 
 
 # ========================================================
@@ -90,8 +91,7 @@ def test_incomplete_subclass(mock_system):
 
 def test_scheduler_initialization(mock_system):
     """
-    Verify that the BaseScheduler constructor correctly
-    stores the System reference.
+    Verify that set_system() stores the System reference.
 
     A minimal concrete subclass is defined because
     BaseScheduler cannot be instantiated directly.
@@ -102,7 +102,8 @@ def test_scheduler_initialization(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     # Verify that the original System reference is stored.
     assert scheduler.system is mock_system
@@ -124,7 +125,7 @@ def test_scheduler_initialization(mock_system):
 
 def test_scheduler_empty_elevator_collection():
     """
-    Verify that BaseScheduler can be initialized with
+    Verify that BaseScheduler can be attached to
     a System whose elevator collection is empty.
 
     The base class does not validate elevator counts.
@@ -144,7 +145,8 @@ def test_scheduler_empty_elevator_collection():
     system = Mock()
     system.elevators = []
 
-    scheduler = ConcreteScheduler(system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(system)
 
     assert scheduler.system is system
     assert len(scheduler.system.elevators) == 0
@@ -165,7 +167,8 @@ def test_concrete_subclass_can_be_instantiated(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     assert isinstance(scheduler, BaseScheduler)
 
@@ -201,7 +204,8 @@ def test_select_elevator_interface(mock_system):
 
     passenger = Mock()
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     selected = scheduler.select_elevator(passenger)
 
@@ -235,7 +239,8 @@ def test_subclass_inherits_system_reference(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[-1]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     selected = scheduler.select_elevator(Mock())
 
@@ -256,7 +261,8 @@ def test_scheduler_retains_system_reference(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     # Verify that the scheduler references the
     # original System instance.
@@ -304,7 +310,8 @@ def test_scheduler_can_access_eligible_elevators(mock_system):
         mock_system.elevators[1]
     ]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     selected = scheduler.select_elevator(passenger)
 
@@ -338,7 +345,8 @@ def test_scheduler_can_access_can_serve(mock_system):
 
     mock_system.can_serve.return_value = False
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     selected = scheduler.select_elevator(passenger)
 
@@ -415,7 +423,8 @@ def test_concrete_scheduler_inherits_reset(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     assert isinstance(scheduler, BaseScheduler)
 
@@ -439,7 +448,8 @@ def test_default_reset_preserves_system_reference(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     original_system = scheduler.system
     original_elevators = scheduler.system.elevators
@@ -462,15 +472,16 @@ def test_default_reset_preserves_scheduler_state(mock_system):
 
     class ConcreteScheduler(BaseScheduler):
 
-        def __init__(self, system):
-            super().__init__(system)
+        def __init__(self):
+            super().__init__()
 
             self.parameter = 2.5
 
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     original_state = scheduler.__dict__.copy()
 
@@ -493,7 +504,8 @@ def test_default_reset_is_idempotent(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     scheduler.reset()
     scheduler.reset()
@@ -521,7 +533,8 @@ def test_default_reset_does_not_modify_elevators(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     scheduler.reset()
 
@@ -541,8 +554,8 @@ def test_subclass_can_override_reset(mock_system):
 
     class StatefulScheduler(BaseScheduler):
 
-        def __init__(self, system):
-            super().__init__(system)
+        def __init__(self):
+            super().__init__()
 
             self.assignment_count = 0
 
@@ -554,7 +567,8 @@ def test_subclass_can_override_reset(mock_system):
         def reset(self):
             self.assignment_count = 0
 
-    scheduler = StatefulScheduler(mock_system)
+    scheduler = StatefulScheduler()
+    scheduler.set_system(mock_system)
 
     passenger = Mock()
 
@@ -582,8 +596,137 @@ def test_reset_return_value(mock_system):
         def select_elevator(self, passenger):
             return self.system.elevators[0]
 
-    scheduler = ConcreteScheduler(mock_system)
+    scheduler = ConcreteScheduler()
+    scheduler.set_system(mock_system)
 
     result = scheduler.reset()
 
     assert result is None
+
+
+# ========================================================
+# Deferred System attachment
+# ========================================================
+
+@pytest.fixture
+def unattached_scheduler():
+    """
+    Construct a concrete scheduler without attaching System.
+
+    This fixture exercises the deferred-attachment lifecycle
+    introduced by BaseScheduler.set_system().
+    """
+
+    class ConcreteScheduler(BaseScheduler):
+
+        def select_elevator(self, passenger):
+            return self.system.eligible_elevators(passenger)[0]
+
+    return ConcreteScheduler()
+
+
+def test_constructor_starts_unattached(unattached_scheduler):
+    """
+    Verify that a newly constructed scheduler has
+    no System reference.
+    """
+
+    assert unattached_scheduler.system is None
+
+
+def test_set_system_attaches_reference(
+    unattached_scheduler,
+    mock_system
+):
+    """
+    Verify that set_system() retains the exact System
+    object supplied by the caller.
+    """
+
+    unattached_scheduler.set_system(mock_system)
+
+    assert unattached_scheduler.system is mock_system
+
+
+def test_set_system_rejects_none(unattached_scheduler):
+    """
+    Verify that None is not a valid System attachment.
+
+    A failed attachment must leave the scheduler unattached.
+    """
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        unattached_scheduler.set_system(None)
+
+    assert unattached_scheduler.system is None
+
+
+def test_set_system_rejects_different_system(
+    unattached_scheduler,
+    mock_system
+):
+    """
+    Verify that an attached scheduler cannot be reused
+    with a different System instance.
+
+    The original System reference must be preserved.
+    """
+
+    unattached_scheduler.set_system(mock_system)
+
+    other = Mock()
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        unattached_scheduler.set_system(other)
+
+    assert unattached_scheduler.system is mock_system
+
+
+def test_set_system_same_system_is_idempotent(
+    unattached_scheduler,
+    mock_system
+):
+    """
+    Verify that attaching the same System repeatedly
+    does not modify scheduler state.
+
+    This is important for stateful schedulers that
+    maintain assignment history.
+    """
+
+    unattached_scheduler.set_system(mock_system)
+
+    unattached_scheduler.counter = 7
+
+    unattached_scheduler.set_system(mock_system)
+
+    assert unattached_scheduler.system is mock_system
+    assert unattached_scheduler.counter == 7
+
+
+def test_selection_after_deferred_attachment(
+    unattached_scheduler,
+    mock_system
+):
+    """
+    Verify that a scheduler constructed without System
+    can select elevators after set_system() is called.
+    """
+
+    unattached_scheduler.set_system(mock_system)
+
+    passenger = Mock()
+
+    selected = unattached_scheduler.select_elevator(passenger)
+
+    assert selected is mock_system.elevators[0]
+
+    mock_system.eligible_elevators.assert_called_once_with(
+        passenger
+    )

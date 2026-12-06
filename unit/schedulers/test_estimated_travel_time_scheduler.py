@@ -3,8 +3,9 @@ from unittest.mock import Mock
 import pytest
 
 from src.schedulers.base_scheduler import BaseScheduler
+from src.schedulers.cost_based_scheduler import CostBasedScheduler
 from src.schedulers.estimated_travel_time_scheduler import (
-    EstimatedTravelTimeScheduler
+    EstimatedTravelTimeScheduler,
 )
 
 
@@ -17,46 +18,38 @@ def elevators():
     """
     Create three mocked elevators.
 
-    Each elevator has:
-      - A unique ID.
-      - Direction constants matching the real Elevator.
-      - Separate waiting and travelling passenger collections.
+    Each elevator has independent waiting and travelling
+    passenger collections.
 
-    Mocked collections are sufficient because the scheduler
-    only calls:
-      - floors()
-      - get(floor)
+    The scheduler only requires:
+      - Elevator direction constants.
+      - PassengerCollection.floors().
+      - PassengerCollection.get(floor).
 
-    Actual Elevator movement, boarding, and capacity
-    behavior are not needed for these unit tests.
+    Elevator movement and boarding are not required.
     """
-
     result = []
 
     for i in range(3):
-
         elevator = Mock()
 
         elevator.id = i
-
-        # Direction constants.
         elevator.IDLE = 0
         elevator.UP = 1
         elevator.DOWN = -1
 
-        # Create independent passenger collections.
         elevator.waiting_up = Mock()
         elevator.waiting_down = Mock()
-
         elevator.travelling_up = Mock()
         elevator.travelling_down = Mock()
 
-        # By default, all collections are empty.
-        elevator.waiting_up.floors.return_value = []
-        elevator.waiting_down.floors.return_value = []
-
-        elevator.travelling_up.floors.return_value = []
-        elevator.travelling_down.floors.return_value = []
+        for collection in (
+            elevator.waiting_up,
+            elevator.waiting_down,
+            elevator.travelling_up,
+            elevator.travelling_down,
+        ):
+            collection.floors.return_value = []
 
         result.append(elevator)
 
@@ -66,18 +59,12 @@ def elevators():
 @pytest.fixture
 def mock_system(elevators):
     """
-    Create a mocked System managing three elevators.
+    Create a mocked System.
 
-    By default, every elevator is eligible.
-
-    Tests can override eligible_elevators() to simulate
-    zoned and express elevator configurations.
+    All elevators are initially eligible.
     """
-
     system = Mock()
-
     system.elevators = elevators
-
     system.eligible_elevators.return_value = elevators
 
     return system
@@ -86,50 +73,38 @@ def mock_system(elevators):
 @pytest.fixture
 def scheduler(mock_system):
     """
-    Create a fresh EstimatedTravelTimeScheduler.
+    Construct the scheduler without System and attach it.
 
-    Each test receives an independent scheduler instance.
+    This follows the new BaseScheduler lifecycle.
     """
+    scheduler = EstimatedTravelTimeScheduler()
+    scheduler.set_system(mock_system)
 
-    return EstimatedTravelTimeScheduler(mock_system)
+    return scheduler
 
 
 @pytest.fixture
 def passenger_up():
     """
-    Create a passenger travelling upward.
-
-    Source: 5
-    Destination: 20
-    Direction: UP
+    Passenger travelling upward from floor 5 to floor 20.
     """
-
-    passenger = Mock()
-
-    passenger.source = 5
-    passenger.destination = 20
-    passenger.direction = 1
-
-    return passenger
+    return Mock(
+        source=5,
+        destination=20,
+        direction=1,
+    )
 
 
 @pytest.fixture
 def passenger_down():
     """
-    Create a passenger travelling downward.
-
-    Source: 20
-    Destination: 5
-    Direction: DOWN
+    Passenger travelling downward from floor 20 to floor 5.
     """
-
-    passenger = Mock()
-
-    passenger.source = 20
-    passenger.destination = 5
-    passenger.direction = -1
-
-    return passenger
+    return Mock(
+        source=20,
+        destination=5,
+        direction=-1,
+    )
 
 
 # ========================================================
@@ -142,22 +117,16 @@ def configure_collection(collection, passengers_by_floor):
 
     Args:
         collection:
-            Mocked passenger collection.
+            Mocked collection.
 
         passengers_by_floor:
-            Dictionary mapping floor numbers to lists
-            of passenger objects.
+            Dictionary mapping floors to passenger lists.
 
-    The helper configures:
-      - floors() to return the collection's floor numbers.
-      - get(floor) to return passengers at that floor.
-
-    This allows tests to construct realistic passenger
-    commitments without requiring actual Elevator objects.
+    floors() returns the sorted floor numbers.
+    get(floor) returns passengers at that floor.
     """
-
     collection.floors.return_value = sorted(
-        passengers_by_floor.keys()
+        passengers_by_floor
     )
 
     collection.get.side_effect = (
@@ -167,170 +136,227 @@ def configure_collection(collection, passengers_by_floor):
 
 def make_passenger(destination):
     """
-    Create a minimal mocked passenger.
-
-    Only destination is needed because estimate_stops()
-    reads waiting_passenger.destination.
+    Create a minimal passenger with a destination floor.
     """
-
-    passenger = Mock()
-    passenger.destination = destination
-
-    return passenger
+    return Mock(destination=destination)
 
 
 # ========================================================
-# Scheduler initialization
+# Initialization and inheritance
 # ========================================================
 
 def test_initialization(scheduler, mock_system):
     """
-    Verify that the scheduler:
-      - Inherits from BaseScheduler.
-      - Retains the original System reference.
-      - Can access the elevator collection through System.
+    Verify scheduler inheritance and System attachment.
     """
-
+    assert isinstance(scheduler, EstimatedTravelTimeScheduler)
+    assert isinstance(scheduler, CostBasedScheduler)
     assert isinstance(scheduler, BaseScheduler)
 
     assert scheduler.system is mock_system
-
     assert len(scheduler.system.elevators) == 3
+
+
+def test_inherits_select_elevator(scheduler):
+    """
+    Verify that selection is inherited from
+    CostBasedScheduler.
+    """
+    assert (
+        scheduler.select_elevator.__func__
+        is CostBasedScheduler.select_elevator
+    )
+
+
+def test_implements_cost(scheduler):
+    """
+    Verify that the concrete scheduler implements cost().
+    """
+    assert (
+        scheduler.cost.__func__
+        is EstimatedTravelTimeScheduler.cost
+    )
 
 
 def test_initialization_empty_system():
     """
-    Verify that the scheduler constructor does not
-    independently validate the elevator collection.
+    A scheduler can attach to a mocked empty System.
 
     The real System constructor rejects empty elevator
-    collections, but BaseScheduler only stores System.
+    collections, but BaseScheduler does not validate them.
     """
-
     system = Mock()
     system.elevators = []
     system.eligible_elevators.return_value = []
 
-    scheduler = EstimatedTravelTimeScheduler(system)
+    scheduler = EstimatedTravelTimeScheduler()
+    scheduler.set_system(system)
 
     assert scheduler.system is system
+
+
+# ========================================================
+# Deferred System attachment
+# ========================================================
+
+def test_constructor_starts_without_system():
+    """
+    Scheduler construction requires no System argument.
+    """
+    scheduler = EstimatedTravelTimeScheduler()
+
+    assert scheduler.system is None
+
+
+def test_set_system_attaches_reference(mock_system):
+    """
+    set_system() retains the exact System object.
+    """
+    scheduler = EstimatedTravelTimeScheduler()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_rejects_none():
+    """
+    None is not a valid System attachment.
+    """
+    scheduler = EstimatedTravelTimeScheduler()
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        scheduler.set_system(None)
+
+    assert scheduler.system is None
+
+
+def test_set_system_rejects_different_system(mock_system):
+    """
+    A scheduler cannot be attached to two different Systems.
+    """
+    scheduler = EstimatedTravelTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        scheduler.set_system(Mock())
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_same_system_is_idempotent(mock_system):
+    """
+    Reattaching the same System preserves scheduler state.
+    """
+    scheduler = EstimatedTravelTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.__dict__ == original_state
+
+
+def test_selection_after_deferred_attachment(
+    mock_system,
+    elevators,
+    passenger_up
+):
+    """
+    Selection works after the System has been attached.
+    """
+    scheduler = EstimatedTravelTimeScheduler()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.select_elevator(
+        passenger_up
+    ) is elevators[0]
 
 
 # ========================================================
 # Intermediate stops: Empty collections
 # ========================================================
 
+@pytest.mark.parametrize(
+    "direction",
+    ["up", "down"]
+)
 def test_estimate_stops_no_passengers(
     scheduler,
     elevators,
-    passenger_up
+    passenger_up,
+    passenger_down,
+    direction
 ):
     """
-    Verify that no intermediate stops are estimated
-    when there are no onboard or waiting passengers.
+    An elevator with no existing commitments
+    has zero intermediate stops in either direction.
     """
-
-    stops = scheduler.estimate_stops(
-        elevators[0],
+    passenger = (
         passenger_up
+        if direction == "up"
+        else passenger_down
     )
 
-    assert stops == 0
-
-
-def test_estimate_stops_no_passengers_down(
-    scheduler,
-    elevators,
-    passenger_down
-):
-    """
-    Verify that a downward journey also produces
-    zero stops when passenger collections are empty.
-
-    This exercises the DOWN direction branch.
-    """
-
-    stops = scheduler.estimate_stops(
+    assert scheduler.estimate_stops(
         elevators[0],
-        passenger_down
-    )
-
-    assert stops == 0
+        passenger
+    ) == 0
 
 
 # ========================================================
 # Intermediate stops: Onboard passengers
 # ========================================================
 
-def test_onboard_destinations_up(
+@pytest.mark.parametrize(
+    "direction,stops",
+    [
+        ("up", [8, 12, 17]),
+        ("down", [18, 12, 8]),
+    ]
+)
+def test_onboard_destinations(
     scheduler,
     elevators,
-    passenger_up
+    passenger_up,
+    passenger_down,
+    direction,
+    stops
 ):
     """
-    Verify that destinations of existing onboard
-    upward-travelling passengers are counted.
-
-    New passenger:
-        5 -> 20
-
-    Existing onboard destinations:
-        8, 12, 17
-
-    Expected intermediate stops:
-        {8, 12, 17}
+    Count distinct onboard destinations strictly
+    between the new passenger's source and destination.
     """
-
     elevator = elevators[0]
 
-    configure_collection(
-        elevator.travelling_up,
-        {
-            8: [],
-            12: [],
-            17: []
-        }
+    collection = (
+        elevator.travelling_up
+        if direction == "up"
+        else elevator.travelling_down
     )
 
-    assert scheduler.estimate_stops(
-        elevator,
+    configure_collection(
+        collection,
+        {floor: [] for floor in stops}
+    )
+
+    passenger = (
         passenger_up
-    ) == 3
-
-
-def test_onboard_destinations_down(
-    scheduler,
-    elevators,
-    passenger_down
-):
-    """
-    Verify that downward-travelling onboard destinations
-    are counted for a downward passenger journey.
-
-    New passenger:
-        20 -> 5
-
-    Existing onboard destinations:
-        18, 12, 8
-
-    Expected intermediate stops:
-        {18, 12, 8}
-    """
-
-    elevator = elevators[0]
-
-    configure_collection(
-        elevator.travelling_down,
-        {
-            18: [],
-            12: [],
-            8: []
-        }
+        if direction == "up"
+        else passenger_down
     )
 
     assert scheduler.estimate_stops(
         elevator,
-        passenger_down
+        passenger
     ) == 3
 
 
@@ -340,18 +366,13 @@ def test_onboard_destinations_outside_journey(
     passenger_up
 ):
     """
-    Verify that destinations outside the passenger's
-    source-to-destination interval are ignored.
+    Floors at or outside journey endpoints are excluded.
 
-    New passenger:
-        5 -> 20
-
-    Onboard destinations:
-        2, 5, 10, 20, 25
+    Journey: 5 -> 20
+    Destinations: 2, 5, 10, 20, 25
 
     Only floor 10 is strictly intermediate.
     """
-
     elevator = elevators[0]
 
     configure_collection(
@@ -361,7 +382,7 @@ def test_onboard_destinations_outside_journey(
             5: [],
             10: [],
             20: [],
-            25: []
+            25: [],
         }
     )
 
@@ -371,210 +392,150 @@ def test_onboard_destinations_outside_journey(
     ) == 1
 
 
+@pytest.mark.parametrize(
+    "direction",
+    ["up", "down"]
+)
 def test_opposite_direction_onboard_ignored(
     scheduler,
     elevators,
-    passenger_up
+    passenger_up,
+    passenger_down,
+    direction
 ):
     """
-    Verify that onboard destinations belonging to
-    the opposite direction are ignored.
-
-    The new passenger travels UP, so only travelling_up
-    should be inspected.
+    Onboard passengers travelling in the opposite
+    direction must not contribute intermediate stops.
     """
-
     elevator = elevators[0]
 
+    if direction == "up":
+        opposite = elevator.travelling_down
+        passenger = passenger_up
+    else:
+        opposite = elevator.travelling_up
+        passenger = passenger_down
+
     configure_collection(
-        elevator.travelling_down,
+        opposite,
         {
             8: [],
             12: [],
-            17: []
+            17: [],
         }
     )
 
     assert scheduler.estimate_stops(
         elevator,
-        passenger_up
+        passenger
     ) == 0
 
-    elevator.travelling_down.floors.assert_not_called()
-
-
-def test_opposite_direction_onboard_ignored_down(
-    scheduler,
-    elevators,
-    passenger_down
-):
-    """
-    Verify that travelling_up destinations are ignored
-    when the new passenger travels DOWN.
-    """
-
-    elevator = elevators[0]
-
-    configure_collection(
-        elevator.travelling_up,
-        {
-            8: [],
-            12: []
-        }
-    )
-
-    assert scheduler.estimate_stops(
-        elevator,
-        passenger_down
-    ) == 0
-
-    elevator.travelling_up.floors.assert_not_called()
+    opposite.floors.assert_not_called()
 
 
 # ========================================================
 # Intermediate stops: Waiting passengers
 # ========================================================
 
-def test_waiting_pickup_floors_up(
+@pytest.mark.parametrize(
+    "direction,pickups,destination",
+    [
+        ("up", [8, 12, 15], 25),
+        ("down", [18, 14, 10], 0),
+    ]
+)
+def test_waiting_pickup_floors(
     scheduler,
     elevators,
-    passenger_up
+    passenger_up,
+    passenger_down,
+    direction,
+    pickups,
+    destination
 ):
     """
-    Verify that pickup floors of waiting UP passengers
-    are counted as intermediate stops.
+    Waiting passenger pickup floors inside the journey
+    contribute intermediate stops.
 
-    New passenger:
-        5 -> 20
-
-    Waiting pickup floors:
-        8, 12, 15
-
-    Their destinations lie beyond floor 20, so only
-    pickup floors contribute stops.
+    Destinations outside the journey are not counted.
     """
-
     elevator = elevators[0]
 
+    collection = (
+        elevator.waiting_up
+        if direction == "up"
+        else elevator.waiting_down
+    )
+
     configure_collection(
-        elevator.waiting_up,
+        collection,
         {
-            8: [make_passenger(25)],
-            12: [make_passenger(25)],
-            15: [make_passenger(25)]
+            floor: [make_passenger(destination)]
+            for floor in pickups
         }
     )
 
-    assert scheduler.estimate_stops(
-        elevator,
+    passenger = (
         passenger_up
-    ) == 3
-
-
-def test_waiting_pickup_floors_down(
-    scheduler,
-    elevators,
-    passenger_down
-):
-    """
-    Verify that waiting DOWN passenger pickup floors
-    are counted during a downward journey.
-
-    New passenger:
-        20 -> 5
-
-    Waiting pickups:
-        18, 14, 10
-
-    Their destinations lie below floor 5.
-    """
-
-    elevator = elevators[0]
-
-    configure_collection(
-        elevator.waiting_down,
-        {
-            18: [make_passenger(0)],
-            14: [make_passenger(0)],
-            10: [make_passenger(0)]
-        }
+        if direction == "up"
+        else passenger_down
     )
 
     assert scheduler.estimate_stops(
         elevator,
-        passenger_down
-    ) == 3
+        passenger
+    ) == len(pickups)
 
 
-def test_waiting_passenger_destinations_up(
+@pytest.mark.parametrize(
+    "direction,passengers",
+    [
+        ("up", {8: [12], 10: [18]}),
+        ("down", {18: [12], 15: [8]}),
+    ]
+)
+def test_waiting_passenger_destinations(
     scheduler,
     elevators,
-    passenger_up
+    passenger_up,
+    passenger_down,
+    direction,
+    passengers
 ):
     """
-    Verify that waiting passenger destinations are
-    included when they fall inside the new journey.
+    Count both pickup floors and intermediate
+    destinations of waiting passengers.
 
-    New passenger:
-        5 -> 20
-
-    Waiting passengers:
-        8 -> 12
-        10 -> 18
-
-    Expected stops:
-        {8, 10, 12, 18}
+    Each configuration contains four distinct stops.
     """
-
     elevator = elevators[0]
 
+    collection = (
+        elevator.waiting_up
+        if direction == "up"
+        else elevator.waiting_down
+    )
+
     configure_collection(
-        elevator.waiting_up,
+        collection,
         {
-            8: [make_passenger(12)],
-            10: [make_passenger(18)]
+            floor: [
+                make_passenger(destination)
+                for destination in destinations
+            ]
+            for floor, destinations in passengers.items()
         }
     )
 
-    assert scheduler.estimate_stops(
-        elevator,
+    passenger = (
         passenger_up
-    ) == 4
-
-
-def test_waiting_passenger_destinations_down(
-    scheduler,
-    elevators,
-    passenger_down
-):
-    """
-    Verify that waiting passenger destinations are
-    counted for downward travel.
-
-    New passenger:
-        20 -> 5
-
-    Waiting passengers:
-        18 -> 12
-        15 -> 8
-
-    Expected stops:
-        {18, 15, 12, 8}
-    """
-
-    elevator = elevators[0]
-
-    configure_collection(
-        elevator.waiting_down,
-        {
-            18: [make_passenger(12)],
-            15: [make_passenger(8)]
-        }
+        if direction == "up"
+        else passenger_down
     )
 
     assert scheduler.estimate_stops(
         elevator,
-        passenger_down
+        passenger
     ) == 4
 
 
@@ -584,21 +545,13 @@ def test_waiting_pickups_outside_journey(
     passenger_up
 ):
     """
-    Verify that waiting passengers outside the
-    journey interval are ignored entirely.
+    Waiting passengers whose pickup floors are outside
+    the journey interval must be ignored entirely.
 
-    New passenger:
-        5 -> 20
+    Journey: 5 -> 20
 
-    Waiting pickups:
-        2, 5, 10, 20, 25
-
-    Only pickup floor 10 is intermediate.
-
-    Passengers waiting outside the interval must not
-    contribute destination stops either.
+    Only pickup 10 and destination 18 contribute.
     """
-
     elevator = elevators[0]
 
     configure_collection(
@@ -608,7 +561,7 @@ def test_waiting_pickups_outside_journey(
             5: [make_passenger(15)],
             10: [make_passenger(18)],
             20: [make_passenger(25)],
-            25: [make_passenger(30)]
+            25: [make_passenger(30)],
         }
     )
 
@@ -617,7 +570,6 @@ def test_waiting_pickups_outside_journey(
         passenger_up
     ) == 2
 
-    # Only the intermediate pickup floor is inspected.
     elevator.waiting_up.get.assert_called_once_with(10)
 
 
@@ -627,26 +579,15 @@ def test_waiting_destinations_outside_journey(
     passenger_up
 ):
     """
-    Verify that waiting passengers with destinations
-    outside the new journey contribute only their
-    intermediate pickup floor.
-
-    New passenger:
-        5 -> 20
-
-    Waiting passenger:
-        10 -> 25
-
-    Expected stop:
-        {10}
+    An intermediate pickup contributes one stop
+    even when its destination lies outside the journey.
     """
-
     elevator = elevators[0]
 
     configure_collection(
         elevator.waiting_up,
         {
-            10: [make_passenger(25)]
+            10: [make_passenger(25)],
         }
     )
 
@@ -656,62 +597,47 @@ def test_waiting_destinations_outside_journey(
     ) == 1
 
 
+@pytest.mark.parametrize(
+    "direction",
+    ["up", "down"]
+)
 def test_opposite_direction_waiting_ignored(
     scheduler,
     elevators,
-    passenger_up
+    passenger_up,
+    passenger_down,
+    direction
 ):
     """
-    Verify that DOWN waiting passengers do not
-    contribute stops during an UP journey.
+    Waiting passengers travelling in the opposite
+    direction do not contribute intermediate stops.
     """
-
     elevator = elevators[0]
 
+    if direction == "up":
+        opposite = elevator.waiting_down
+        passenger = passenger_up
+    else:
+        opposite = elevator.waiting_up
+        passenger = passenger_down
+
     configure_collection(
-        elevator.waiting_down,
+        opposite,
         {
-            10: [make_passenger(2)]
+            10: [make_passenger(15)],
         }
     )
 
     assert scheduler.estimate_stops(
         elevator,
-        passenger_up
+        passenger
     ) == 0
 
-    elevator.waiting_down.floors.assert_not_called()
-
-
-def test_opposite_direction_waiting_ignored_down(
-    scheduler,
-    elevators,
-    passenger_down
-):
-    """
-    Verify that UP waiting passengers do not
-    contribute stops during a DOWN journey.
-    """
-
-    elevator = elevators[0]
-
-    configure_collection(
-        elevator.waiting_up,
-        {
-            10: [make_passenger(18)]
-        }
-    )
-
-    assert scheduler.estimate_stops(
-        elevator,
-        passenger_down
-    ) == 0
-
-    elevator.waiting_up.floors.assert_not_called()
+    opposite.floors.assert_not_called()
 
 
 # ========================================================
-# Intermediate stops: Duplicate handling
+# Duplicate intermediate stops
 # ========================================================
 
 def test_duplicate_stops_counted_once(
@@ -720,25 +646,20 @@ def test_duplicate_stops_counted_once(
     passenger_up
 ):
     """
-    Verify that multiple passengers requiring the
-    same stopping floor contribute only one stop.
+    Multiple commitments to the same floor count
+    as one intermediate stop.
 
-    Onboard destination:
-        12
+    Onboard destination: 12
+    Waiting passengers: 8 -> 12, 8 -> 12
 
-    Waiting passenger:
-        8 -> 12
-
-    Expected stops:
-        {8, 12}
+    Expected stops: {8, 12}
     """
-
     elevator = elevators[0]
 
     configure_collection(
         elevator.travelling_up,
         {
-            12: []
+            12: [],
         }
     )
 
@@ -747,7 +668,7 @@ def test_duplicate_stops_counted_once(
         {
             8: [
                 make_passenger(12),
-                make_passenger(12)
+                make_passenger(12),
             ]
         }
     )
@@ -764,32 +685,24 @@ def test_pickup_and_dropoff_same_floor(
     passenger_up
 ):
     """
-    Verify that a floor used for both pickup and
-    dropoff counts as one intermediate stop.
+    A floor used for both pickup and dropoff
+    contributes only one intermediate stop.
 
-    Onboard passenger destination:
-        10
-
-    Waiting passenger pickup:
-        10 -> 15
-
-    Expected stops:
-        {10, 15}
+    Expected stops: {10, 15}
     """
-
     elevator = elevators[0]
 
     configure_collection(
         elevator.travelling_up,
         {
-            10: []
+            10: [],
         }
     )
 
     configure_collection(
         elevator.waiting_up,
         {
-            10: [make_passenger(15)]
+            10: [make_passenger(15)],
         }
     )
 
@@ -805,19 +718,12 @@ def test_multiple_waiting_passengers_same_floor(
     passenger_up
 ):
     """
-    Verify that multiple waiting passengers at one
-    pickup floor contribute one pickup stop, while
-    distinct intermediate destinations are counted.
+    Multiple passengers at one pickup floor
+    contribute one pickup stop and distinct
+    intermediate destination stops.
 
-    Waiting passengers:
-        8 -> 12
-        8 -> 15
-        8 -> 18
-
-    Expected stops:
-        {8, 12, 15, 18}
+    Expected: {8, 12, 15, 18}
     """
-
     elevator = elevators[0]
 
     configure_collection(
@@ -826,7 +732,7 @@ def test_multiple_waiting_passengers_same_floor(
             8: [
                 make_passenger(12),
                 make_passenger(15),
-                make_passenger(18)
+                make_passenger(18),
             ]
         }
     )
@@ -841,25 +747,32 @@ def test_multiple_waiting_passengers_same_floor(
 # Travel-time estimation
 # ========================================================
 
+@pytest.mark.parametrize(
+    "direction",
+    ["up", "down"]
+)
 def test_estimate_travel_time_no_stops(
     scheduler,
     elevators,
-    passenger_up
+    passenger_up,
+    passenger_down,
+    direction
 ):
     """
-    Verify that travel time equals floor distance
-    when no intermediate stops exist.
+    Without intermediate stops, estimated travel time
+    equals absolute floor distance.
 
-    Journey:
-        5 -> 20
-
-    Distance:
-        15 floors
+    Both journeys cover 15 floors.
     """
+    passenger = (
+        passenger_up
+        if direction == "up"
+        else passenger_down
+    )
 
     assert scheduler.estimate_travel_time(
         elevators[0],
-        passenger_up
+        passenger
     ) == 15
 
 
@@ -869,19 +782,12 @@ def test_estimate_travel_time_with_stops(
     passenger_up
 ):
     """
-    Verify that each intermediate stop adds one
-    simulation time step.
+    Each intermediate stop adds one simulation step.
 
-    Journey:
-        5 -> 20
-
-    Intermediate stops:
-        {8, 12, 15}
-
-    Estimated travel time:
-        15 + 3 = 18
+    Distance: 15
+    Stops: 3
+    Expected time: 18
     """
-
     elevator = elevators[0]
 
     configure_collection(
@@ -889,7 +795,7 @@ def test_estimate_travel_time_with_stops(
         {
             8: [],
             12: [],
-            15: []
+            15: [],
         }
     )
 
@@ -905,21 +811,23 @@ def test_estimate_travel_time_down(
     passenger_down
 ):
     """
-    Verify that downward travel uses absolute distance
-    and counts intermediate stops correctly.
-    """
+    Downward travel uses absolute distance
+    and counts intermediate stops.
 
+    Distance: 15
+    Stops: 2
+    Expected time: 17
+    """
     elevator = elevators[0]
 
     configure_collection(
         elevator.travelling_down,
         {
             18: [],
-            12: []
+            12: [],
         }
     )
 
-    # Distance = 15, stops = 2.
     assert scheduler.estimate_travel_time(
         elevator,
         passenger_down
@@ -933,15 +841,12 @@ def test_estimate_travel_time_calls_estimate_stops(
     monkeypatch
 ):
     """
-    Verify that estimate_travel_time() delegates
-    intermediate-stop calculation to estimate_stops().
+    Verify delegation to estimate_stops().
 
-    This keeps stop estimation separate from the
-    travel-time formula.
+    This separates stop estimation from the
+    travel-time calculation.
     """
-
     elevator = elevators[0]
-
     calls = []
 
     def fake_estimate_stops(e, p):
@@ -960,10 +865,56 @@ def test_estimate_travel_time_calls_estimate_stops(
     )
 
     assert result == 19
+    assert calls == [(elevator, passenger_up)]
 
-    assert len(calls) == 1
-    assert calls[0][0] is elevator
-    assert calls[0][1] is passenger_up
+
+# ========================================================
+# Cost function
+# ========================================================
+
+def test_cost_equals_estimated_travel_time(
+    scheduler,
+    elevators,
+    passenger_up
+):
+    """
+    The scheduler's cost is its estimated travel time.
+    """
+    assert scheduler.cost(
+        elevators[0],
+        passenger_up
+    ) == 15
+
+
+def test_cost_delegates_to_estimate_travel_time(
+    scheduler,
+    elevators,
+    passenger_up,
+    monkeypatch
+):
+    """
+    Verify that cost() delegates to estimate_travel_time()
+    with the original elevator and passenger.
+    """
+    calls = []
+
+    def fake_estimate(elevator, passenger):
+        calls.append((elevator, passenger))
+        return 23
+
+    monkeypatch.setattr(
+        scheduler,
+        "estimate_travel_time",
+        fake_estimate
+    )
+
+    result = scheduler.cost(
+        elevators[0],
+        passenger_up
+    )
+
+    assert result == 23
+    assert calls == [(elevators[0], passenger_up)]
 
 
 # ========================================================
@@ -976,16 +927,12 @@ def test_select_first_elevator_on_tie(
     passenger_up
 ):
     """
-    Verify that the first eligible elevator is selected
-    when all elevators have equal estimated travel times.
-
-    All elevators have empty passenger collections,
-    so their estimated travel times are identical.
+    When all costs are equal, select the first
+    eligible elevator.
     """
-
-    selected = scheduler.select_elevator(passenger_up)
-
-    assert selected is elevators[0]
+    assert scheduler.select_elevator(
+        passenger_up
+    ) is elevators[0]
 
 
 def test_select_elevator_with_fewest_stops(
@@ -994,31 +941,27 @@ def test_select_elevator_with_fewest_stops(
     passenger_up
 ):
     """
-    Verify that the scheduler selects the elevator
-    with the shortest estimated travel time.
+    Select the elevator with the shortest travel time.
 
-    All elevators travel the same floor distance.
+    E0: Three intermediate stops.
+    E1: One intermediate stop.
+    E2: Two intermediate stops.
 
-    Elevator 0: Three intermediate stops.
-    Elevator 1: One intermediate stop.
-    Elevator 2: Two intermediate stops.
-
-    Elevator 1 should be selected.
+    Expected: E1.
     """
-
     configure_collection(
         elevators[0].travelling_up,
         {
             8: [],
             12: [],
-            15: []
+            15: [],
         }
     )
 
     configure_collection(
         elevators[1].travelling_up,
         {
-            10: []
+            10: [],
         }
     )
 
@@ -1026,13 +969,13 @@ def test_select_elevator_with_fewest_stops(
         elevators[2].travelling_up,
         {
             8: [],
-            15: []
+            15: [],
         }
     )
 
-    selected = scheduler.select_elevator(passenger_up)
-
-    assert selected is elevators[1]
+    assert scheduler.select_elevator(
+        passenger_up
+    ) is elevators[1]
 
 
 def test_select_only_eligible_elevator(
@@ -1042,12 +985,9 @@ def test_select_only_eligible_elevator(
     passenger_up
 ):
     """
-    Verify that an elevator is selected when it is
-    the only eligible elevator, regardless of stops.
-
-    This simulates express or zoned elevator service.
+    Select the only eligible elevator, regardless
+    of the costs of ineligible elevators.
     """
-
     mock_system.eligible_elevators.return_value = [
         elevators[2]
     ]
@@ -1069,13 +1009,9 @@ def test_ineligible_elevator_not_evaluated(
     monkeypatch
 ):
     """
-    Verify that estimated travel time is calculated
-    only for eligible elevators.
-
-    An ineligible elevator must never influence
-    the scheduler's selection.
+    Only eligible elevators should have their
+    estimated travel time evaluated.
     """
-
     mock_system.eligible_elevators.return_value = [
         elevators[1]
     ]
@@ -1095,7 +1031,6 @@ def test_ineligible_elevator_not_evaluated(
     selected = scheduler.select_elevator(passenger_up)
 
     assert selected is elevators[1]
-
     assert evaluated == [elevators[1]]
 
 
@@ -1106,21 +1041,18 @@ def test_eligible_list_order_resolves_ties(
     passenger_up
 ):
     """
-    Verify that ties are resolved using the order
-    returned by System.eligible_elevators().
-
-    The scheduler does not reorder eligible elevators.
+    Tie-breaking follows System.eligible_elevators()
+    ordering rather than elevator ID.
     """
-
     mock_system.eligible_elevators.return_value = [
         elevators[2],
         elevators[0],
-        elevators[1]
+        elevators[1],
     ]
 
-    selected = scheduler.select_elevator(passenger_up)
-
-    assert selected is elevators[2]
+    assert scheduler.select_elevator(
+        passenger_up
+    ) is elevators[2]
 
 
 def test_no_eligible_elevators(
@@ -1129,12 +1061,9 @@ def test_no_eligible_elevators(
     passenger_up
 ):
     """
-    Verify that the scheduler raises ValueError when
-    no elevator can serve the passenger.
-
-    This covers the explicit error branch.
+    Selection raises ValueError when no eligible
+    elevators are available.
     """
-
     mock_system.eligible_elevators.return_value = []
 
     with pytest.raises(
@@ -1146,19 +1075,14 @@ def test_no_eligible_elevators(
 
 def test_empty_system_selection():
     """
-    Verify that a mocked System with no elevators
-    cannot select an elevator.
-
-    The actual System constructor rejects empty
-    elevator collections.
+    An empty mocked System cannot select an elevator.
     """
-
     system = Mock()
-
     system.elevators = []
     system.eligible_elevators.return_value = []
 
-    scheduler = EstimatedTravelTimeScheduler(system)
+    scheduler = EstimatedTravelTimeScheduler()
+    scheduler.set_system(system)
 
     with pytest.raises(
         ValueError,
@@ -1177,12 +1101,10 @@ def test_scheduler_does_not_register_passenger(
     passenger_up
 ):
     """
-    Verify that the scheduler only selects an elevator.
+    Selecting an elevator must not register the passenger.
 
-    System.assign_elevator() remains responsible for
-    registering the passenger with the selected elevator.
+    Registration remains System's responsibility.
     """
-
     selected = scheduler.select_elevator(passenger_up)
 
     assert selected is elevators[0]
@@ -1197,12 +1119,9 @@ def test_scheduler_does_not_modify_elevator_state(
     passenger_up
 ):
     """
-    Verify that selecting an elevator does not modify
-    elevator position, direction, or passenger collections.
-
-    The scheduler should only inspect existing state.
+    Selection must not change elevator position,
+    direction, or passenger queues.
     """
-
     for elevator in elevators:
         elevator.current_floor = 10
         elevator.direction = elevator.IDLE
@@ -1233,13 +1152,9 @@ def test_repeated_selection_same_state(
     passenger_up
 ):
     """
-    Verify that repeated selections produce the same
-    result when elevator state is unchanged.
-
-    This scheduler does not maintain an assignment
-    counter or round-robin index.
+    Repeated selections produce identical results
+    when elevator state and eligibility are unchanged.
     """
-
     first = scheduler.select_elevator(passenger_up)
     second = scheduler.select_elevator(passenger_up)
     third = scheduler.select_elevator(passenger_up)
@@ -1254,21 +1169,26 @@ def test_independent_scheduler_instances(
     passenger_up
 ):
     """
-    Verify that separate scheduler instances retain
-    independent references while producing identical
-    results for identical system state.
+    Separate scheduler instances can share a System
+    while remaining independent objects.
     """
+    scheduler1 = EstimatedTravelTimeScheduler()
+    scheduler2 = EstimatedTravelTimeScheduler()
 
-    scheduler1 = EstimatedTravelTimeScheduler(mock_system)
-    scheduler2 = EstimatedTravelTimeScheduler(mock_system)
+    scheduler1.set_system(mock_system)
+    scheduler2.set_system(mock_system)
 
     assert scheduler1 is not scheduler2
-
     assert scheduler1.system is mock_system
     assert scheduler2.system is mock_system
 
-    assert scheduler1.select_elevator(passenger_up) is elevators[0]
-    assert scheduler2.select_elevator(passenger_up) is elevators[0]
+    assert scheduler1.select_elevator(
+        passenger_up
+    ) is elevators[0]
+
+    assert scheduler2.select_elevator(
+        passenger_up
+    ) is elevators[0]
 
 
 # ========================================================
@@ -1280,13 +1200,9 @@ def test_eligibility_checked_for_every_request(
     mock_system
 ):
     """
-    Verify that System.eligible_elevators() is called
-    separately for each passenger request.
-
-    This is necessary because different journeys
-    may have different eligible elevator sets.
+    Eligibility must be checked separately for
+    each incoming passenger request.
     """
-
     passengers = [
         Mock(source=5, destination=20, direction=1),
         Mock(source=10, destination=2, direction=-1),
@@ -1310,13 +1226,12 @@ def test_scheduler_returns_original_elevator(
     passenger_up
 ):
     """
-    Verify that the scheduler returns the original
-    Elevator object rather than an ID or a copy.
+    The scheduler returns the original Elevator object,
+    not an ID or a copy.
     """
-
-    selected = scheduler.select_elevator(passenger_up)
-
-    assert selected is elevators[0]
+    assert scheduler.select_elevator(
+        passenger_up
+    ) is elevators[0]
 
 
 def test_scheduler_retains_system_reference(
@@ -1324,8 +1239,45 @@ def test_scheduler_retains_system_reference(
     mock_system
 ):
     """
-    Verify that the scheduler retains the original
-    System reference inherited from BaseScheduler.
+    The scheduler retains the exact attached System.
     """
+    assert scheduler.system is mock_system
+
+
+# ========================================================
+# Reset behavior
+# ========================================================
+
+def test_reset_inherited_from_base_scheduler(scheduler):
+    """
+    The stateless scheduler inherits BaseScheduler.reset().
+    """
+    assert (
+        scheduler.reset.__func__
+        is BaseScheduler.reset
+    )
+
+
+def test_reset_preserves_attachment(
+    scheduler,
+    mock_system
+):
+    """
+    Reset must not replace or detach System.
+    """
+    scheduler.reset()
 
     assert scheduler.system is mock_system
+
+
+def test_reset_is_idempotent(scheduler):
+    """
+    Repeated resets must preserve scheduler state.
+    """
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.reset()
+    scheduler.reset()
+    scheduler.reset()
+
+    assert scheduler.__dict__ == original_state

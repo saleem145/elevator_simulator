@@ -5,19 +5,21 @@ import pytest
 from src.passenger import Passenger
 from src.passenger_collection import PassengerCollection
 from src.schedulers.base_scheduler import BaseScheduler
+from src.schedulers.cost_based_scheduler import CostBasedScheduler
 from src.schedulers.estimated_wait_time_scheduler import (
-    EstimatedWaitTimeScheduler
+    EstimatedWaitTimeScheduler,
 )
 
 
-# --------------------------------------------------------
+# ========================================================
 # Fixtures
-# --------------------------------------------------------
+# ========================================================
 
 @pytest.fixture
 def elevators():
     """
-    Create three mocked elevators with real passenger collections.
+    Create three mocked elevators with real passenger
+    collections.
 
     Initial positions:
       - Elevator 0: Floor 0
@@ -80,7 +82,6 @@ def mock_system(elevators):
     system = Mock()
 
     system.elevators = elevators
-
     system.eligible_elevators.return_value = elevators
 
     return system
@@ -89,13 +90,20 @@ def mock_system(elevators):
 @pytest.fixture
 def scheduler(mock_system):
     """
-    Create a fresh scheduler for each test.
+    Create a fresh EstimatedWaitTimeScheduler.
 
-    The scheduler now receives System rather than
-    the elevator collection directly.
+    The scheduler is constructed without System.
+
+    System is attached separately using set_system().
+
+    Each test receives an independent scheduler instance.
     """
 
-    return EstimatedWaitTimeScheduler(mock_system)
+    scheduler = EstimatedWaitTimeScheduler()
+
+    scheduler.set_system(mock_system)
+
+    return scheduler
 
 
 @pytest.fixture
@@ -116,9 +124,9 @@ def passenger():
     )
 
 
-# --------------------------------------------------------
+# ========================================================
 # Helper functions
-# --------------------------------------------------------
+# ========================================================
 
 def add_waiting(
     elevator,
@@ -183,31 +191,63 @@ def add_onboard(
     return passenger
 
 
-# --------------------------------------------------------
+# ========================================================
 # Scheduler initialization
-# --------------------------------------------------------
+# ========================================================
 
 def test_initialization(scheduler, mock_system, elevators):
     """
     Verify that the scheduler:
       - Inherits from BaseScheduler.
+      - Inherits from CostBasedScheduler.
       - Retains the original System reference.
       - Can access the elevators through System.
     """
 
+    assert isinstance(
+        scheduler,
+        EstimatedWaitTimeScheduler
+    )
+
+    assert isinstance(scheduler, CostBasedScheduler)
     assert isinstance(scheduler, BaseScheduler)
 
     assert scheduler.system is mock_system
-
     assert scheduler.system.elevators is elevators
-
     assert len(scheduler.system.elevators) == 3
+
+
+def test_inherits_shared_elevator_selection(scheduler):
+    """
+    Verify that select_elevator() is inherited
+    from CostBasedScheduler.
+
+    The concrete scheduler only needs to implement
+    the cost function.
+    """
+
+    assert (
+        scheduler.select_elevator.__func__
+        is CostBasedScheduler.select_elevator
+    )
+
+
+def test_implements_cost(scheduler):
+    """
+    Verify that cost() is implemented directly
+    by EstimatedWaitTimeScheduler.
+    """
+
+    assert (
+        scheduler.cost.__func__
+        is EstimatedWaitTimeScheduler.cost
+    )
 
 
 def test_empty_elevator_collection():
     """
-    Verify that the scheduler constructor accepts
-    a mocked System with no elevators.
+    Verify that the scheduler can be attached to
+    a mocked System containing no elevators.
 
     The real System constructor rejects empty elevator
     collections, but BaseScheduler does not validate them.
@@ -217,15 +257,128 @@ def test_empty_elevator_collection():
     system.elevators = []
     system.eligible_elevators.return_value = []
 
-    scheduler = EstimatedWaitTimeScheduler(system)
+    scheduler = EstimatedWaitTimeScheduler()
+    scheduler.set_system(system)
 
     assert scheduler.system is system
     assert scheduler.system.elevators == []
 
 
-# --------------------------------------------------------
+# ========================================================
+# Deferred System attachment
+# ========================================================
+
+def test_constructor_starts_without_system():
+    """
+    Verify that the scheduler can be constructed
+    independently of System.
+    """
+
+    scheduler = EstimatedWaitTimeScheduler()
+
+    assert scheduler.system is None
+
+
+def test_set_system_attaches_reference(mock_system):
+    """
+    Verify that set_system() stores the original
+    System reference.
+    """
+
+    scheduler = EstimatedWaitTimeScheduler()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_rejects_none():
+    """
+    Verify that None cannot be attached as System.
+    """
+
+    scheduler = EstimatedWaitTimeScheduler()
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        scheduler.set_system(None)
+
+    assert scheduler.system is None
+
+
+def test_set_system_rejects_different_system(mock_system):
+    """
+    Verify that a scheduler already attached to one
+    System cannot be attached to another.
+    """
+
+    scheduler = EstimatedWaitTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    other_system = Mock()
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        scheduler.set_system(other_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_same_system_is_idempotent(mock_system):
+    """
+    Verify that attaching the same System repeatedly
+    does not modify scheduler state.
+    """
+
+    scheduler = EstimatedWaitTimeScheduler()
+    scheduler.set_system(mock_system)
+
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.__dict__ == original_state
+    assert scheduler.system is mock_system
+
+
+def test_selection_after_deferred_attachment(
+    mock_system,
+    elevators
+):
+    """
+    Verify that the scheduler can select elevators
+    after System has been attached.
+
+    Elevator positions:
+        E0 = 0
+        E1 = 10
+        E2 = 20
+
+    Passenger pickup floor = 12.
+
+    Expected: Elevator 1.
+    """
+
+    scheduler = EstimatedWaitTimeScheduler()
+
+    assert scheduler.system is None
+
+    scheduler.set_system(mock_system)
+
+    passenger = Passenger("P1", 12, 18, 0)
+
+    selected = scheduler.select_elevator(passenger)
+
+    assert selected is elevators[1]
+
+
+# ========================================================
 # Sweep endpoint: IDLE elevator
-# --------------------------------------------------------
+# ========================================================
 
 def test_sweep_endpoint_idle(scheduler, elevators):
     """
@@ -239,9 +392,9 @@ def test_sweep_endpoint_idle(scheduler, elevators):
     assert scheduler.get_sweep_endpoint(elevator) == 10
 
 
-# --------------------------------------------------------
+# ========================================================
 # Sweep endpoint: UP direction
-# --------------------------------------------------------
+# ========================================================
 
 def test_sweep_endpoint_up_no_requests(scheduler, elevators):
     """
@@ -312,9 +465,9 @@ def test_sweep_endpoint_up_both_directions(
     assert scheduler.get_sweep_endpoint(elevator) == 30
 
 
-# --------------------------------------------------------
+# ========================================================
 # Sweep endpoint: DOWN direction
-# --------------------------------------------------------
+# ========================================================
 
 def test_sweep_endpoint_down_no_requests(
     scheduler,
@@ -388,9 +541,9 @@ def test_sweep_endpoint_down_both_directions(
     assert scheduler.get_sweep_endpoint(elevator) == 2
 
 
-# --------------------------------------------------------
+# ========================================================
 # Estimated waiting time: IDLE elevator
-# --------------------------------------------------------
+# ========================================================
 
 def test_estimate_idle_elevator_above(
     scheduler,
@@ -454,9 +607,9 @@ def test_estimate_idle_elevator_same_floor(
     ) == 0
 
 
-# --------------------------------------------------------
+# ========================================================
 # Estimated waiting time: UP direction
-# --------------------------------------------------------
+# ========================================================
 
 def test_estimate_up_same_direction(
     scheduler,
@@ -557,9 +710,9 @@ def test_estimate_up_no_commitments(
     ) == 5
 
 
-# --------------------------------------------------------
+# ========================================================
 # Estimated waiting time: DOWN direction
-# --------------------------------------------------------
+# ========================================================
 
 def test_estimate_down_same_direction(
     scheduler,
@@ -655,9 +808,9 @@ def test_estimate_down_no_commitments(
     ) == 5
 
 
-# --------------------------------------------------------
+# ========================================================
 # Estimated waiting time: Invalid direction
-# --------------------------------------------------------
+# ========================================================
 
 def test_estimate_invalid_direction(
     scheduler,
@@ -684,9 +837,68 @@ def test_estimate_invalid_direction(
         )
 
 
-# --------------------------------------------------------
+# ========================================================
+# Cost function
+# ========================================================
+
+def test_cost_equals_estimated_wait_time(
+    scheduler,
+    elevators
+):
+    """
+    Verify that cost() delegates to estimate_wait_time().
+
+    The cost is the estimated number of simulation
+    steps until the passenger is picked up.
+    """
+
+    elevator = elevators[1]
+    passenger = Passenger("P1", 15, 20, 0)
+
+    assert scheduler.cost(
+        elevator,
+        passenger
+    ) == 5
+
+
+def test_cost_delegates_to_estimate_wait_time(
+    scheduler,
+    elevators,
+    passenger,
+    monkeypatch
+):
+    """
+    Verify that cost() calls estimate_wait_time()
+    with the supplied elevator and passenger.
+
+    This isolates the cost interface from the
+    estimation implementation.
+    """
+
+    calls = []
+
+    def mock_estimate(elevator, request):
+        calls.append((elevator, request))
+        return 17
+
+    monkeypatch.setattr(
+        scheduler,
+        "estimate_wait_time",
+        mock_estimate
+    )
+
+    result = scheduler.cost(
+        elevators[0],
+        passenger
+    )
+
+    assert result == 17
+    assert calls == [(elevators[0], passenger)]
+
+
+# ========================================================
 # Elevator selection
-# --------------------------------------------------------
+# ========================================================
 
 def test_select_nearest_idle_elevator(
     scheduler,
@@ -709,7 +921,7 @@ def test_select_nearest_idle_elevator(
         E1 = 2
         E2 = 8
 
-    Elevator 1 should be selected.
+    Expected: Elevator 1.
     """
 
     passenger = Passenger("P1", 12, 18, 0)
@@ -783,6 +995,13 @@ def test_select_elevator_with_smallest_estimate(
 
     E1 is physically close but travelling away from
     the passenger with an existing commitment.
+
+    Estimates:
+        E0 = 12
+        E1 = 22
+        E2 = 8
+
+    Expected: Elevator 2.
     """
 
     elevators[1].direction = elevators[1].DOWN
@@ -791,18 +1010,14 @@ def test_select_elevator_with_smallest_estimate(
 
     passenger = Passenger("P1", 12, 18, 0)
 
-    # Estimates:
-    # E0 = 12
-    # E1 = 10 + 12 = 22
-    # E2 = 8
     selected = scheduler.select_elevator(passenger)
 
     assert selected is elevators[2]
 
 
-# --------------------------------------------------------
+# ========================================================
 # Eligibility-aware scheduling
-# --------------------------------------------------------
+# ========================================================
 
 def test_select_only_eligible_elevator(
     scheduler,
@@ -818,8 +1033,6 @@ def test_select_only_eligible_elevator(
 
     passenger = Passenger("P1", 12, 18, 0)
 
-    # Elevator 0 is far away, but it is the only
-    # elevator serving both requested floors.
     mock_system.eligible_elevators.return_value = [
         elevators[0]
     ]
@@ -848,7 +1061,7 @@ def test_select_fastest_among_eligible_elevators(
         E0 at floor 0, estimate 12
         E2 at floor 20, estimate 8
 
-    Expected selection: E2.
+    Expected: Elevator 2.
     """
 
     passenger = Passenger("P1", 12, 18, 0)
@@ -873,8 +1086,7 @@ def test_ineligible_elevator_is_not_evaluated(
     Verify that the scheduler does not calculate waiting
     times for ineligible elevators.
 
-    This confirms that eligibility filtering happens
-    before the optimization step.
+    Eligibility filtering must occur before optimization.
     """
 
     passenger = Passenger("P1", 12, 18, 0)
@@ -885,7 +1097,6 @@ def test_ineligible_elevator_is_not_evaluated(
 
     evaluated = []
 
-    # Preserve the real estimation implementation.
     original = scheduler.estimate_wait_time
 
     def track_estimate(elevator, request):
@@ -910,11 +1121,10 @@ def test_eligibility_changes_between_requests(
     elevators
 ):
     """
-    Verify that eligible elevators are retrieved for
-    every new passenger request.
+    Verify that eligible elevators are retrieved
+    for every new passenger request.
 
-    Different passenger journeys may have different
-    eligible elevator sets.
+    Different journeys may have different eligible sets.
     """
 
     first_passenger = Passenger("P1", 5, 10, 0)
@@ -934,9 +1144,9 @@ def test_eligibility_changes_between_requests(
     assert mock_system.eligible_elevators.call_count == 2
 
 
-# --------------------------------------------------------
+# ========================================================
 # Tie-breaking
-# --------------------------------------------------------
+# ========================================================
 
 def test_select_elevator_tie(
     scheduler,
@@ -982,7 +1192,8 @@ def test_select_elevator_all_equal():
     system.elevators = elevators
     system.eligible_elevators.return_value = elevators
 
-    scheduler = EstimatedWaitTimeScheduler(system)
+    scheduler = EstimatedWaitTimeScheduler()
+    scheduler.set_system(system)
 
     passenger = Passenger("P1", 15, 20, 0)
 
@@ -1000,14 +1211,12 @@ def test_tie_uses_eligible_list_order(
     Verify that tie-breaking follows the order returned
     by System.eligible_elevators().
 
-    Unlike round robin, this scheduler does not use
-    the global elevator ordering for tie-breaking.
+    E1 and E2 both estimate five steps.
+    Their order is reversed in the eligible list.
     """
 
     passenger = Passenger("P1", 15, 25, 0)
 
-    # E1 and E2 both estimate five steps.
-    # Reverse their order in the eligible list.
     mock_system.eligible_elevators.return_value = [
         elevators[2],
         elevators[1]
@@ -1018,9 +1227,9 @@ def test_tie_uses_eligible_list_order(
     assert selected is elevators[2]
 
 
-# --------------------------------------------------------
+# ========================================================
 # Empty eligible elevator collection
-# --------------------------------------------------------
+# ========================================================
 
 def test_select_no_elevators():
     """
@@ -1035,7 +1244,8 @@ def test_select_no_elevators():
     system.elevators = []
     system.eligible_elevators.return_value = []
 
-    scheduler = EstimatedWaitTimeScheduler(system)
+    scheduler = EstimatedWaitTimeScheduler()
+    scheduler.set_system(system)
 
     passenger = Passenger("P1", 5, 10, 0)
 
@@ -1068,9 +1278,9 @@ def test_select_no_eligible_elevators(
         scheduler.select_elevator(passenger)
 
 
-# --------------------------------------------------------
+# ========================================================
 # Scheduler responsibility
-# --------------------------------------------------------
+# ========================================================
 
 def test_scheduler_does_not_register_passenger(
     scheduler,
@@ -1115,9 +1325,9 @@ def test_scheduler_does_not_modify_elevator_state(
     assert new_states == original_states
 
 
-# --------------------------------------------------------
+# ========================================================
 # Deterministic behavior
-# --------------------------------------------------------
+# ========================================================
 
 def test_repeated_selection_same_state(
     scheduler,
@@ -1129,8 +1339,8 @@ def test_repeated_selection_same_state(
     elevator state produce the same result.
 
     Unlike round robin or least-recently-assigned
-    scheduling, this scheduler does not maintain
-    an assignment rotation or history.
+    scheduling, this scheduler maintains no assignment
+    rotation or history.
     """
 
     first = scheduler.select_elevator(passenger)
@@ -1140,9 +1350,9 @@ def test_repeated_selection_same_state(
     assert first is second is third
 
 
-# --------------------------------------------------------
+# ========================================================
 # Capacity behavior
-# --------------------------------------------------------
+# ========================================================
 
 def test_full_elevator_not_penalized(
     scheduler,
@@ -1155,9 +1365,6 @@ def test_full_elevator_not_penalized(
 
     Therefore, a full elevator may still be selected
     if its estimated pickup time is shortest.
-
-    This test documents a limitation rather than
-    asserting that full elevators should be excluded.
     """
 
     elevator = elevators[1]
@@ -1174,9 +1381,54 @@ def test_full_elevator_not_penalized(
     elevator.available_capacity.assert_not_called()
 
 
-# --------------------------------------------------------
+# ========================================================
+# Reset behavior
+# ========================================================
+
+def test_reset_inherited_from_base_scheduler(scheduler):
+    """
+    Verify that the stateless scheduler inherits
+    BaseScheduler.reset().
+    """
+
+    assert (
+        scheduler.reset.__func__
+        is BaseScheduler.reset
+    )
+
+
+def test_reset_preserves_system_reference(
+    scheduler,
+    mock_system
+):
+    """
+    Verify that reset() preserves the original
+    System reference.
+    """
+
+    scheduler.reset()
+
+    assert scheduler.system is mock_system
+
+
+def test_reset_is_idempotent(scheduler):
+    """
+    Verify that repeated resets do not modify
+    scheduler state.
+    """
+
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.reset()
+    scheduler.reset()
+    scheduler.reset()
+
+    assert scheduler.__dict__ == original_state
+
+
+# ========================================================
 # Scheduler reference semantics
-# --------------------------------------------------------
+# ========================================================
 
 def test_scheduler_retains_system_reference(
     scheduler,

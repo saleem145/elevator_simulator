@@ -39,13 +39,9 @@ class RoundRobinScheduler(BaseScheduler):
     # Initialization
     # --------------------------------------------------------
 
-    def __init__(self, system):
+    def __init__(self):
         """
         Initialize the round-robin scheduler.
-
-        Args:
-            system:
-                System instance managing the elevators.
 
         The scheduler retains a reference to System,
         allowing it to retrieve eligible elevators
@@ -56,7 +52,7 @@ class RoundRobinScheduler(BaseScheduler):
         """
 
         # Initialize the base scheduler with System.
-        super().__init__(system)
+        super().__init__()
 
         # Start by considering the first elevator.
         self.next_elevator = 0

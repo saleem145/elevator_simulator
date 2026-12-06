@@ -15,38 +15,24 @@ class ExampleCostScheduler(CostBasedScheduler):
     Concrete implementation of CostBasedScheduler
     used exclusively for unit testing.
 
-    The cost of assigning a passenger to an elevator
-    is retrieved from a dictionary indexed by elevator ID.
+    Costs are retrieved from a dictionary indexed
+    by elevator ID.
 
-    This allows tests to control costs independently
-    of elevator position, direction, capacity, and
-    passenger queues.
+    The scheduler is constructed independently of System.
 
-    Example:
-
-        costs = {
-            0: 10,
-            1: 5,
-            2: 20
-        }
-
-    Elevator 1 should be selected because its cost
-    is the smallest.
+    System is attached later using set_system().
     """
 
-    def __init__(self, system, costs):
+    def __init__(self, costs):
         """
         Initialize the test scheduler.
 
         Args:
-            system:
-                Mocked System instance.
-
             costs:
-                Dictionary mapping elevator IDs to
-                numerical assignment costs.
+                Dictionary mapping elevator IDs
+                to numerical assignment costs.
         """
-        super().__init__(system)
+        super().__init__()
 
         self.costs = costs
 
@@ -54,10 +40,34 @@ class ExampleCostScheduler(CostBasedScheduler):
         """
         Return the configured cost for an elevator.
 
-        The passenger argument is retained to match
+        The passenger argument is retained to satisfy
         the CostBasedScheduler interface.
         """
         return self.costs[elevator.id]
+
+
+# ========================================================
+# Helper functions
+# ========================================================
+
+def create_scheduler(system, costs):
+    """
+    Construct and attach an ExampleCostScheduler.
+
+    Args:
+        system:
+            System instance to attach.
+
+        costs:
+            Dictionary mapping elevator IDs to costs.
+
+    Returns:
+        Initialized ExampleCostScheduler.
+    """
+    scheduler = ExampleCostScheduler(costs)
+    scheduler.set_system(system)
+
+    return scheduler
 
 
 # ========================================================
@@ -69,11 +79,9 @@ def elevators():
     """
     Create three mocked elevators with unique IDs.
 
-    Real Elevator objects are unnecessary because
-    CostBasedScheduler does not inspect elevator
-    movement, occupancy, or passenger queues.
-
-    It delegates cost evaluation to subclasses.
+    CostBasedScheduler delegates cost evaluation
+    to subclasses, so real Elevator objects are
+    unnecessary.
     """
     return [
         Mock(id=0),
@@ -87,16 +95,11 @@ def mock_system(elevators):
     """
     Create a mocked System containing three elevators.
 
-    By default, all elevators are eligible for
-    every passenger request.
-
-    Tests can override eligible_elevators() to
-    simulate zoned and express elevator configurations.
+    All elevators are eligible by default.
     """
     system = Mock()
 
     system.elevators = elevators
-
     system.eligible_elevators.return_value = elevators
 
     return system
@@ -105,12 +108,9 @@ def mock_system(elevators):
 @pytest.fixture
 def passenger():
     """
-    Create a mocked passenger request.
+    Create a mocked incoming passenger request.
 
-    CostBasedScheduler does not inspect passenger
-    attributes directly.
-
-    The passenger is forwarded to:
+    CostBasedScheduler forwards the passenger to:
       - System.eligible_elevators()
       - The concrete cost() implementation.
     """
@@ -120,17 +120,15 @@ def passenger():
 @pytest.fixture
 def scheduler(mock_system):
     """
-    Create a fresh concrete cost-based scheduler.
-
-    Initial costs:
+    Create a concrete scheduler with costs:
 
         Elevator 0: 10
         Elevator 1: 5
         Elevator 2: 20
 
-    Elevator 1 has the lowest cost.
+    Elevator 1 should be selected.
     """
-    return ExampleCostScheduler(
+    return create_scheduler(
         mock_system,
         {
             0: 10,
@@ -144,28 +142,21 @@ def scheduler(mock_system):
 # Abstract class validation
 # ========================================================
 
-def test_cannot_instantiate_cost_based_scheduler(mock_system):
+def test_cannot_instantiate_cost_based_scheduler():
     """
-    Verify that CostBasedScheduler cannot be
-    instantiated directly.
-
-    The cost() method is abstract and must be
-    implemented by a concrete subclass.
+    CostBasedScheduler cannot be instantiated directly
+    because cost() is abstract.
     """
     with pytest.raises(
         TypeError,
         match="abstract"
     ):
-        CostBasedScheduler(mock_system)
+        CostBasedScheduler()
 
 
 def test_cost_method_is_abstract():
     """
-    Verify that Python recognizes cost() as
-    an abstract method.
-
-    CostBasedScheduler must require subclasses
-    to provide a cost implementation.
+    Verify that cost() is registered as an abstract method.
     """
     assert (
         "cost"
@@ -175,11 +166,9 @@ def test_cost_method_is_abstract():
 
 def test_select_elevator_is_not_abstract():
     """
-    Verify that CostBasedScheduler provides a
-    concrete select_elevator() implementation.
+    CostBasedScheduler implements select_elevator().
 
-    Subclasses should not need to duplicate
-    the elevator-selection algorithm.
+    Concrete subclasses only need to implement cost().
     """
     assert (
         "select_elevator"
@@ -187,11 +176,10 @@ def test_select_elevator_is_not_abstract():
     )
 
 
-def test_incomplete_subclass_cannot_be_instantiated(mock_system):
+def test_incomplete_subclass_cannot_be_instantiated():
     """
-    Verify that inheriting from CostBasedScheduler
-    without implementing cost() leaves the
-    subclass abstract.
+    A subclass that does not implement cost()
+    remains abstract.
     """
 
     class IncompleteScheduler(CostBasedScheduler):
@@ -201,22 +189,25 @@ def test_incomplete_subclass_cannot_be_instantiated(mock_system):
         TypeError,
         match="abstract"
     ):
-        IncompleteScheduler(mock_system)
+        IncompleteScheduler()
 
 
 def test_concrete_subclass_can_be_instantiated(mock_system):
     """
-    Verify that implementing cost() satisfies
-    the abstract scheduler interface.
+    Implementing cost() satisfies the abstract interface.
     """
-    scheduler = ExampleCostScheduler(
-        mock_system,
-        {0: 1, 1: 2, 2: 3}
-    )
+    scheduler = ExampleCostScheduler({
+        0: 1,
+        1: 2,
+        2: 3,
+    })
+
+    assert scheduler.system is None
+
+    scheduler.set_system(mock_system)
 
     assert isinstance(scheduler, CostBasedScheduler)
     assert isinstance(scheduler, BaseScheduler)
-
     assert scheduler.system is mock_system
 
 
@@ -226,8 +217,7 @@ def test_concrete_subclass_can_be_instantiated(mock_system):
 
 def test_inheritance():
     """
-    Verify that CostBasedScheduler inherits
-    from BaseScheduler.
+    Verify that CostBasedScheduler inherits BaseScheduler.
     """
     assert issubclass(
         CostBasedScheduler,
@@ -237,8 +227,7 @@ def test_inheritance():
 
 def test_initialization(scheduler, mock_system):
     """
-    Verify that the scheduler retains the
-    original System reference and cost configuration.
+    Verify System attachment and cost configuration.
     """
     assert scheduler.system is mock_system
 
@@ -254,8 +243,7 @@ def test_scheduler_retains_system_reference(
     mock_system
 ):
     """
-    Verify that the scheduler stores the original
-    System instance rather than copying it.
+    The scheduler stores the original System reference.
     """
     assert scheduler.system is mock_system
 
@@ -267,11 +255,9 @@ def test_scheduler_uses_current_system_elevators(
     passenger
 ):
     """
-    Verify that eligibility is retrieved from System
-    for each selection.
+    Eligibility is retrieved from System for each request.
 
-    CostBasedScheduler must not cache the elevator
-    collection during initialization.
+    The scheduler must not cache the eligible collection.
     """
     assert scheduler.select_elevator(passenger) is elevators[1]
 
@@ -292,16 +278,14 @@ def test_select_minimum_cost(
     passenger
 ):
     """
-    Verify that the elevator with the lowest
-    numerical cost is selected.
+    Select the elevator with the lowest numerical cost.
 
     Costs:
-        Elevator 0: 10
-        Elevator 1: 5
-        Elevator 2: 20
+        E0 = 10
+        E1 = 5
+        E2 = 20
 
-    Expected:
-        Elevator 1
+    Expected: E1.
     """
     selected = scheduler.select_elevator(passenger)
 
@@ -314,10 +298,9 @@ def test_select_first_elevator_when_cheapest(
     passenger
 ):
     """
-    Verify selection when the first elevator
-    has the minimum cost.
+    Verify selection when the first elevator is cheapest.
     """
-    scheduler = ExampleCostScheduler(
+    scheduler = create_scheduler(
         mock_system,
         {0: 1, 1: 10, 2: 20}
     )
@@ -331,10 +314,9 @@ def test_select_last_elevator_when_cheapest(
     passenger
 ):
     """
-    Verify selection when the last elevator
-    has the minimum cost.
+    Verify selection when the last elevator is cheapest.
     """
-    scheduler = ExampleCostScheduler(
+    scheduler = create_scheduler(
         mock_system,
         {0: 20, 1: 10, 2: 1}
     )
@@ -365,16 +347,15 @@ def test_selection_with_different_costs(
 ):
     """
     Verify minimum-cost selection for:
-      - Positive integer costs.
-      - Zero costs.
-      - Negative costs.
-      - Floating-point costs.
-      - Large costs.
+      - Positive integers.
+      - Zero.
+      - Negative values.
+      - Floating-point values.
+      - Large values.
 
-    CostBasedScheduler imposes no restrictions
-    on the numeric range returned by cost().
+    CostBasedScheduler does not constrain cost ranges.
     """
-    scheduler = ExampleCostScheduler(
+    scheduler = create_scheduler(
         mock_system,
         costs
     )
@@ -395,18 +376,14 @@ def test_select_only_eligible_elevator(
     passenger
 ):
     """
-    Verify that the only eligible elevator is selected
-    regardless of the costs of other elevators.
-
-    This is important for zoned and express elevators.
+    The only eligible elevator must be selected,
+    regardless of other elevator costs.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[2]
     ]
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[2]
+    assert scheduler.select_elevator(passenger) is elevators[2]
 
 
 def test_ineligible_elevator_not_selected(
@@ -416,24 +393,15 @@ def test_ineligible_elevator_not_selected(
     passenger
 ):
     """
-    Verify that ineligible elevators cannot be selected.
-
-    Elevator 1 has the lowest cost but is ineligible.
-
-    Eligible elevators:
-        Elevator 0: Cost 10
-        Elevator 2: Cost 20
-
-    Elevator 0 must be selected.
+    An ineligible elevator cannot be selected,
+    even when it has the lowest cost.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[0],
         elevators[2]
     ]
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[0]
+    assert scheduler.select_elevator(passenger) is elevators[0]
 
 
 def test_ineligible_elevator_cost_not_evaluated(
@@ -444,10 +412,7 @@ def test_ineligible_elevator_cost_not_evaluated(
     monkeypatch
 ):
     """
-    Verify that cost() is called only for eligible
-    elevators.
-
-    Ineligible elevators must not influence selection.
+    Cost is evaluated only for eligible elevators.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[0],
@@ -469,7 +434,6 @@ def test_ineligible_elevator_cost_not_evaluated(
     selected = scheduler.select_elevator(passenger)
 
     assert selected is elevators[0]
-
     assert evaluated == [0, 2]
 
 
@@ -479,11 +443,7 @@ def test_eligibility_changes_between_requests(
     elevators
 ):
     """
-    Verify that eligibility is retrieved separately
-    for each passenger request.
-
-    Different passengers may have different eligible
-    elevators depending on their source and destination.
+    Eligibility is retrieved independently for each request.
     """
     passengers = [
         Mock(id="P1"),
@@ -521,20 +481,15 @@ def test_tie_selects_first_eligible(
     passenger
 ):
     """
-    Verify that when multiple elevators have
-    identical minimum costs, the first eligible
-    elevator is selected.
-
-    Python's min() preserves the first minimum.
+    When multiple elevators share the minimum cost,
+    select the first eligible elevator.
     """
-    scheduler = ExampleCostScheduler(
+    scheduler = create_scheduler(
         mock_system,
         {0: 5, 1: 5, 2: 10}
     )
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[0]
+    assert scheduler.select_elevator(passenger) is elevators[0]
 
 
 def test_all_costs_equal(
@@ -543,10 +498,9 @@ def test_all_costs_equal(
     passenger
 ):
     """
-    Verify deterministic selection when every
-    elevator has the same cost.
+    All equal costs select the first eligible elevator.
     """
-    scheduler = ExampleCostScheduler(
+    scheduler = create_scheduler(
         mock_system,
         {0: 10, 1: 10, 2: 10}
     )
@@ -560,10 +514,8 @@ def test_tie_uses_eligible_list_order(
     passenger
 ):
     """
-    Verify that tie-breaking uses the order returned
-    by System.eligible_elevators().
-
-    The scheduler must not reorder the eligible list.
+    Tie-breaking follows System.eligible_elevators()
+    order rather than elevator ID.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[2],
@@ -571,14 +523,12 @@ def test_tie_uses_eligible_list_order(
         elevators[0],
     ]
 
-    scheduler = ExampleCostScheduler(
+    scheduler = create_scheduler(
         mock_system,
         {0: 5, 1: 5, 2: 5}
     )
 
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[2]
+    assert scheduler.select_elevator(passenger) is elevators[2]
 
 
 def test_partial_tie(
@@ -590,7 +540,7 @@ def test_partial_tie(
     Verify tie-breaking when only two elevators
     share the minimum cost.
     """
-    scheduler = ExampleCostScheduler(
+    scheduler = create_scheduler(
         mock_system,
         {0: 10, 1: 5, 2: 5}
     )
@@ -609,11 +559,8 @@ def test_cost_called_once_per_eligible_elevator(
     monkeypatch
 ):
     """
-    Verify that cost() is evaluated exactly once
-    for every eligible elevator.
-
-    The scheduler must not evaluate an elevator
-    more than once during a selection.
+    Cost is evaluated exactly once per eligible elevator
+    in the order returned by System.
     """
     mock_cost = Mock(
         side_effect=lambda e, p: e.id
@@ -638,13 +585,12 @@ def test_cost_called_once_per_eligible_elevator(
 
 def test_cost_receives_original_passenger(
     scheduler,
-    elevators,
     passenger,
     monkeypatch
 ):
     """
-    Verify that cost() receives the original
-    passenger object without copying or modifying it.
+    Every cost evaluation receives the original
+    passenger object, not a copy.
     """
     received = []
 
@@ -661,11 +607,7 @@ def test_cost_receives_original_passenger(
     scheduler.select_elevator(passenger)
 
     assert len(received) == 3
-
-    assert all(
-        request is passenger
-        for request in received
-    )
+    assert all(request is passenger for request in received)
 
 
 def test_cost_receives_original_elevator(
@@ -675,10 +617,8 @@ def test_cost_receives_original_elevator(
     monkeypatch
 ):
     """
-    Verify that cost() receives the actual Elevator
-    objects returned by System.
-
-    The scheduler must not construct copies.
+    Cost receives the original elevator objects
+    returned by System.
     """
     received = []
 
@@ -708,8 +648,7 @@ def test_cost_evaluation_order(
     monkeypatch
 ):
     """
-    Verify that costs are evaluated in the order
-    returned by System.eligible_elevators().
+    Cost evaluation follows eligible elevator order.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[2],
@@ -744,8 +683,7 @@ def test_no_eligible_elevators(
     passenger
 ):
     """
-    Verify that the scheduler raises ValueError
-    when no elevators are eligible.
+    No eligible elevators must raise ValueError.
     """
     mock_system.eligible_elevators.return_value = []
 
@@ -758,18 +696,13 @@ def test_no_eligible_elevators(
 
 def test_empty_system():
     """
-    Verify that selection fails when the mocked
-    System contains no elevators.
-
-    The real System constructor normally rejects
-    empty elevator collections.
+    An empty mocked System cannot select an elevator.
     """
     system = Mock()
-
     system.elevators = []
     system.eligible_elevators.return_value = []
 
-    scheduler = ExampleCostScheduler(system, {})
+    scheduler = create_scheduler(system, {})
 
     with pytest.raises(
         ValueError,
@@ -785,11 +718,7 @@ def test_no_cost_evaluation_when_no_eligible(
     monkeypatch
 ):
     """
-    Verify that cost() is not called when no
-    eligible elevators are available.
-
-    The eligibility check must occur before
-    cost evaluation.
+    Cost must not be evaluated when eligibility is empty.
     """
     mock_system.eligible_elevators.return_value = []
 
@@ -813,11 +742,7 @@ def test_cost_exception_propagates(
     monkeypatch
 ):
     """
-    Verify that exceptions raised by cost()
-    propagate to the caller.
-
-    CostBasedScheduler does not suppress
-    cost evaluation errors.
+    Exceptions raised by cost() must propagate.
     """
     mock_cost = Mock(
         side_effect=RuntimeError("Cost calculation failed")
@@ -841,11 +766,8 @@ def test_missing_cost_raises_key_error(
     passenger
 ):
     """
-    Verify that errors from the concrete cost
-    implementation propagate.
-
-    The test scheduler uses a dictionary, so
-    a missing elevator cost raises KeyError.
+    Errors raised by concrete cost implementations
+    must propagate through CostBasedScheduler.
     """
     scheduler.costs = {
         0: 10,
@@ -865,10 +787,7 @@ def test_scheduler_does_not_register_passenger(
     passenger
 ):
     """
-    Verify that the scheduler only selects an elevator.
-
-    System remains responsible for adding the
-    passenger to the selected elevator's waiting queue.
+    Scheduler selection must not register passengers.
     """
     scheduler.select_elevator(passenger)
 
@@ -882,11 +801,8 @@ def test_scheduler_does_not_modify_elevator_state(
     passenger
 ):
     """
-    Verify that selecting an elevator does not invoke
-    any methods on the elevator objects.
-
-    Cost evaluation is performed by the concrete
-    scheduler implementation.
+    CostBasedScheduler does not invoke elevator methods
+    or change elevator state.
     """
     scheduler.select_elevator(passenger)
 
@@ -900,12 +816,9 @@ def test_scheduler_returns_original_elevator(
     passenger
 ):
     """
-    Verify that the selected elevator is the original
-    object returned by System rather than a copy or ID.
+    Selection returns the original elevator object.
     """
-    selected = scheduler.select_elevator(passenger)
-
-    assert selected is elevators[1]
+    assert scheduler.select_elevator(passenger) is elevators[1]
 
 
 # ========================================================
@@ -918,17 +831,14 @@ def test_repeated_selection_same_state(
     passenger
 ):
     """
-    Verify that repeated selections produce the
-    same result when costs and eligibility are unchanged.
-
-    CostBasedScheduler maintains no assignment history.
+    Repeated selections with unchanged costs and eligibility
+    must produce identical results.
     """
     first = scheduler.select_elevator(passenger)
     second = scheduler.select_elevator(passenger)
     third = scheduler.select_elevator(passenger)
 
     assert first is second is third
-
     assert first is elevators[1]
 
 
@@ -938,15 +848,15 @@ def test_independent_scheduler_instances(
     passenger
 ):
     """
-    Verify that separate scheduler instances can
-    maintain independent cost configurations.
+    Separate schedulers may share a System while
+    maintaining independent cost configurations.
     """
-    scheduler1 = ExampleCostScheduler(
+    scheduler1 = create_scheduler(
         mock_system,
         {0: 1, 1: 10, 2: 20}
     )
 
-    scheduler2 = ExampleCostScheduler(
+    scheduler2 = create_scheduler(
         mock_system,
         {0: 20, 1: 10, 2: 1}
     )
@@ -966,10 +876,9 @@ def test_cost_changes_between_requests(
     passenger
 ):
     """
-    Verify that cost() is evaluated for each request
-    using the current cost configuration.
+    Updated costs must affect subsequent selections.
 
-    Costs must not be cached between selections.
+    CostBasedScheduler does not cache costs.
     """
     assert scheduler.select_elevator(passenger) is elevators[1]
 
@@ -992,8 +901,7 @@ def test_passenger_forwarded_to_eligibility(
     passenger
 ):
     """
-    Verify that the original passenger object is
-    forwarded to System.eligible_elevators().
+    Verify the original passenger is forwarded to System.
     """
     scheduler.select_elevator(passenger)
 
@@ -1008,13 +916,8 @@ def test_none_passenger(
     elevators
 ):
     """
-    Verify that CostBasedScheduler does not directly
-    validate passenger objects.
-
-    The mocked System accepts None and returns
-    eligible elevators.
-
-    Passenger validation belongs to System.
+    CostBasedScheduler delegates passenger validation
+    to System and does not inspect the passenger directly.
     """
     selected = scheduler.select_elevator(None)
 
@@ -1031,10 +934,8 @@ def test_none_passenger(
 
 def test_reset_inherited_from_base_scheduler(scheduler):
     """
-    Verify that CostBasedScheduler inherits the
-    default reset() method from BaseScheduler.
-
-    Cost-based selection itself is stateless.
+    The stateless CostBasedScheduler inherits
+    BaseScheduler.reset().
     """
     assert (
         scheduler.reset.__func__
@@ -1047,11 +948,7 @@ def test_reset_preserves_configuration(
     mock_system
 ):
     """
-    Verify that resetting the scheduler preserves:
-      - The System reference.
-      - The configured cost dictionary.
-
-    The default reset implementation is a no-op.
+    Reset preserves System and configured costs.
     """
     original_system = scheduler.system
     original_costs = scheduler.costs
@@ -1060,14 +957,12 @@ def test_reset_preserves_configuration(
 
     assert scheduler.system is original_system
     assert scheduler.system is mock_system
-
     assert scheduler.costs is original_costs
 
 
 def test_reset_is_idempotent(scheduler):
     """
-    Verify that repeated reset calls leave the
-    scheduler in the same state.
+    Repeated resets do not change scheduler state.
     """
     original_state = scheduler.__dict__.copy()
 
@@ -1084,11 +979,8 @@ def test_reset_reproduces_selection_sequence(
     passenger
 ):
     """
-    Verify that reset() does not alter deterministic
-    minimum-cost selection.
-
-    Repeated selections with unchanged costs and
-    eligibility should produce identical results.
+    Identical costs and eligibility must produce
+    the same selection sequence after reset.
     """
     first_run = [
         scheduler.select_elevator(passenger)
@@ -1115,13 +1007,110 @@ def test_reset_does_not_modify_elevators(
     elevators
 ):
     """
-    Verify that scheduler.reset() does not modify
-    elevator state.
-
-    Elevator reset is handled by System.reset().
+    Scheduler reset must not modify elevator objects.
     """
     scheduler.reset()
 
     for elevator in elevators:
         elevator.reset.assert_not_called()
         elevator.add_waiting_passenger.assert_not_called()
+
+
+# ========================================================
+# Deferred System attachment
+# ========================================================
+
+def test_constructor_starts_unattached():
+    """
+    A newly constructed scheduler has no System reference.
+    """
+    scheduler = ExampleCostScheduler({0: 1})
+
+    assert scheduler.system is None
+    assert scheduler.costs == {0: 1}
+
+
+def test_set_system_attaches_original_reference(mock_system):
+    """
+    set_system() stores the original System instance.
+    """
+    scheduler = ExampleCostScheduler({0: 1})
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_rejects_none():
+    """
+    None cannot be attached as System.
+    """
+    scheduler = ExampleCostScheduler({0: 1})
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        scheduler.set_system(None)
+
+    assert scheduler.system is None
+
+
+def test_set_system_rejects_different_system(mock_system):
+    """
+    A scheduler already attached to one System cannot
+    be attached to a different System.
+    """
+    scheduler = ExampleCostScheduler({0: 1})
+
+    scheduler.set_system(mock_system)
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        scheduler.set_system(Mock())
+
+    assert scheduler.system is mock_system
+
+
+def test_set_system_same_system_preserves_configuration(
+    mock_system
+):
+    """
+    Reattaching the same System must not change
+    the scheduler's cost configuration.
+    """
+    costs = {0: 1, 1: 2, 2: 3}
+
+    scheduler = ExampleCostScheduler(costs)
+    scheduler.set_system(mock_system)
+
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.__dict__ == original_state
+    assert scheduler.costs is costs
+
+
+def test_selection_after_deferred_attachment(
+    mock_system,
+    elevators,
+    passenger
+):
+    """
+    A scheduler constructed independently of System
+    can select elevators after attachment.
+    """
+    scheduler = ExampleCostScheduler({
+        0: 20,
+        1: 5,
+        2: 10,
+    })
+
+    assert scheduler.system is None
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.select_elevator(passenger) is elevators[1]

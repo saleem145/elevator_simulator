@@ -28,29 +28,6 @@ class EstimatedWaitTimeScheduler(CostBasedScheduler):
     """
 
     # --------------------------------------------------------
-    # Initialization
-    # --------------------------------------------------------
-
-    def __init__(self, system):
-        """
-        Initialize the scheduler with the System instance.
-
-        Args:
-            system:
-                System instance managing the elevators.
-
-        The scheduler retains a reference to System,
-        allowing it to:
-          - Retrieve eligible elevators.
-          - Inspect elevator positions and directions.
-          - Estimate pickup waiting times.
-
-        The scheduler does not modify System directly.
-        """
-
-        super().__init__(system)
-
-    # --------------------------------------------------------
     # Determine the end of an elevator's current sweep
     # --------------------------------------------------------
 

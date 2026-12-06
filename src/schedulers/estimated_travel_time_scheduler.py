@@ -13,9 +13,6 @@ class EstimatedTravelTimeScheduler(CostBasedScheduler):
     Pickup waiting time is not considered.
     """
 
-    def __init__(self, system):
-        super().__init__(system)
-
     def estimate_stops(self, elevator, passenger):
         """
         Estimate distinct intermediate stops.

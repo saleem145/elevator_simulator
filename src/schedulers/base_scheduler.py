@@ -8,42 +8,63 @@ class BaseScheduler(ABC):
     A scheduler is responsible for selecting which elevator
     should serve an incoming passenger request.
 
-    The scheduler has access to the System instance and
-    can inspect its elevators and their current state.
+    Schedulers are constructed independently of System.
 
-    The System class determines which elevators are eligible
-    to serve a passenger without requiring a transfer.
+    System is attached later using set_system().
 
-    Different scheduling algorithms can be implemented by
-    subclassing BaseScheduler and overriding select_elevator().
-
-    Examples include:
-      - Round-robin scheduling.
-      - Estimated-wait-time scheduling.
-      - Nearest-elevator scheduling.
+    Subclasses must implement select_elevator().
 
     The scheduler only selects an elevator.
-    System is responsible for registering the passenger
-    with the selected elevator.
+    System is responsible for passenger registration.
     """
 
-    def __init__(self, system):
+    # --------------------------------------------------------
+    # Initialization
+    # --------------------------------------------------------
+
+    def __init__(self):
         """
-        Initialize the scheduler.
+        Initialize the scheduler without a System.
+
+        System is attached later using set_system().
+        """
+
+        self.system = None
+
+    # --------------------------------------------------------
+    # Attach System
+    # --------------------------------------------------------
+
+    def set_system(self, system):
+        """
+        Attach the scheduler to a System instance.
 
         Args:
             system:
-                System instance managing the elevator simulation.
+                System instance managing the elevators.
 
-        The scheduler retains a reference to System,
-        allowing it to access:
-          - All elevators.
-          - Eligible elevators for a passenger.
-          - Elevator positions, directions, and occupancy.
+        Raises:
+            ValueError:
+                If System is None or the scheduler is
+                already attached to a different System.
+
+        Repeated attachment to the same System is allowed.
         """
 
-        self.system = system
+        if system is None:
+            raise ValueError(
+                "System cannot be None"
+            )
 
+        if self.system is system:
+            return
+
+        if self.system is not None:
+            raise ValueError(
+                "Scheduler is already attached to another System"
+            )
+
+        self.system = system
 
     # --------------------------------------------------------
     # Reset scheduler
@@ -54,9 +75,12 @@ class BaseScheduler(ABC):
         Reset scheduler state before another simulation.
 
         Stateless schedulers require no action.
+
+        Stateful schedulers override this method.
+
+        The System reference is preserved.
         """
         pass
-
 
     # --------------------------------------------------------
     # Elevator selection
@@ -65,27 +89,23 @@ class BaseScheduler(ABC):
     @abstractmethod
     def select_elevator(self, passenger):
         """
-        Select an eligible elevator to serve a passenger.
+        Select an eligible elevator for a passenger.
 
         Args:
             passenger:
                 Passenger requesting transportation.
 
         Returns:
-            An eligible Elevator object selected according
-            to the scheduling algorithm.
+            Selected eligible Elevator object.
 
         Subclasses should use:
 
             self.system.eligible_elevators(passenger)
 
-        to obtain elevators capable of completing the
-        passenger's journey without a transfer.
+        to determine which elevators can serve the
+        passenger without requiring a transfer.
 
-        This method should not register the passenger
-        with the selected elevator.
-
-        Registration remains the responsibility of System.
+        Passenger registration remains System's
+        responsibility.
         """
-
         pass  # pragma: no cover

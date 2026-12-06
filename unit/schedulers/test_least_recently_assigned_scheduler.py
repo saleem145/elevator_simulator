@@ -4,7 +4,7 @@ import pytest
 
 from src.schedulers.base_scheduler import BaseScheduler
 from src.schedulers.least_recently_assigned_scheduler import (
-    LeastRecentlyAssignedScheduler
+    LeastRecentlyAssignedScheduler,
 )
 
 
@@ -17,11 +17,8 @@ def elevators():
     """
     Create three mocked elevators with unique IDs.
 
-    Real Elevator objects are unnecessary because the
-    scheduler only accesses elevator IDs.
-
-    The scheduler does not inspect elevator position,
-    direction, occupancy, or passenger queues.
+    The scheduler only needs elevator IDs and does not
+    inspect position, direction, capacity, or queues.
     """
     return [
         Mock(id=0),
@@ -33,13 +30,10 @@ def elevators():
 @pytest.fixture
 def mock_system(elevators):
     """
-    Create a mocked System containing three elevators.
+    Create a mocked System with three elevators.
 
-    By default, every elevator is eligible for every
-    passenger request.
-
-    Tests can override eligible_elevators() to simulate
-    zoned and express elevator configurations.
+    By default, all elevators are eligible.
+    Individual tests may override eligibility.
     """
     system = Mock()
     system.elevators = elevators
@@ -50,38 +44,85 @@ def mock_system(elevators):
 @pytest.fixture
 def scheduler(mock_system):
     """
-    Create a fresh LeastRecentlyAssignedScheduler.
+    Construct and attach a new scheduler.
 
-    Initially:
-      - assignment_count = 0
-      - Every elevator has last_assigned = -1
+    Construction does not require System.
 
-    Each test receives an independent scheduler instance.
+    set_system() initializes assignment history
+    for all elevators in the attached System.
     """
-    return LeastRecentlyAssignedScheduler(mock_system)
+    scheduler = LeastRecentlyAssignedScheduler()
+    scheduler.set_system(mock_system)
+    return scheduler
 
 
 @pytest.fixture
 def passenger():
     """
-    Create a mocked passenger request.
+    Create a mocked incoming passenger request.
 
     The scheduler forwards the passenger to System
-    to determine which elevators are eligible.
+    for eligibility checking.
     """
-    return Mock()
+    return Mock(id="NEW")
 
 
 # ========================================================
-# Scheduler initialization
+# Helper functions
+# ========================================================
+
+def create_scheduler(system):
+    """
+    Construct and attach a scheduler to System.
+
+    Returns:
+        Initialized LeastRecentlyAssignedScheduler.
+    """
+    scheduler = LeastRecentlyAssignedScheduler()
+    scheduler.set_system(system)
+    return scheduler
+
+
+def create_system(num_elevators):
+    """
+    Create a mocked System containing the requested
+    number of elevators.
+
+    All elevators are eligible by default.
+    """
+    system = Mock()
+
+    system.elevators = [
+        Mock(id=i)
+        for i in range(num_elevators)
+    ]
+
+    system.eligible_elevators.return_value = (
+        system.elevators
+    )
+
+    return system
+
+
+# ========================================================
+# Initialization and inheritance
 # ========================================================
 
 def test_initialization(scheduler, mock_system):
     """
-    Verify inheritance, System reference, and initial
-    assignment history.
+    Verify the scheduler:
+      - Inherits from BaseScheduler.
+      - Retains the attached System reference.
+      - Initializes assignment_count to zero.
+      - Initializes each elevator history to -1.
     """
+    assert isinstance(
+        scheduler,
+        LeastRecentlyAssignedScheduler
+    )
+
     assert isinstance(scheduler, BaseScheduler)
+
     assert scheduler.system is mock_system
     assert scheduler.assignment_count == 0
 
@@ -92,17 +133,27 @@ def test_initialization(scheduler, mock_system):
     }
 
 
+def test_constructor_without_system():
+    """
+    Verify that the scheduler can be constructed
+    independently of System.
+
+    Assignment history is initially empty because
+    no elevator collection has been attached.
+    """
+    scheduler = LeastRecentlyAssignedScheduler()
+
+    assert scheduler.system is None
+    assert scheduler.assignment_count == 0
+    assert scheduler.last_assigned == {}
+
+
 def test_initialization_single_elevator():
     """
-    Verify initialization with a single elevator.
+    Verify attachment to a System with one elevator.
     """
-    elevator = Mock(id=0)
-
-    system = Mock()
-    system.elevators = [elevator]
-    system.eligible_elevators.return_value = [elevator]
-
-    scheduler = LeastRecentlyAssignedScheduler(system)
+    system = create_system(1)
+    scheduler = create_scheduler(system)
 
     assert scheduler.system is system
     assert scheduler.assignment_count == 0
@@ -111,19 +162,130 @@ def test_initialization_single_elevator():
 
 def test_initialization_empty_elevators():
     """
-    Verify that the scheduler constructor accepts
-    an empty elevator collection.
+    Verify that the scheduler can attach to a mocked
+    System with an empty elevator collection.
 
-    System normally rejects empty collections.
+    The real System constructor normally rejects this.
     """
-    system = Mock()
-    system.elevators = []
-    system.eligible_elevators.return_value = []
-
-    scheduler = LeastRecentlyAssignedScheduler(system)
+    system = create_system(0)
+    scheduler = create_scheduler(system)
 
     assert scheduler.assignment_count == 0
     assert scheduler.last_assigned == {}
+
+    with pytest.raises(
+        ValueError,
+        match="No eligible elevators available"
+    ):
+        scheduler.select_elevator(Mock())
+
+
+# ========================================================
+# Deferred System attachment
+# ========================================================
+
+def test_set_system_initializes_history(mock_system):
+    """
+    Verify that set_system() initializes assignment
+    history using the attached System's elevators.
+    """
+    scheduler = LeastRecentlyAssignedScheduler()
+
+    assert scheduler.last_assigned == {}
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.last_assigned == {
+        0: -1,
+        1: -1,
+        2: -1,
+    }
+
+
+def test_set_system_rejects_none():
+    """
+    Verify that None is not a valid System reference.
+
+    Failed attachment must preserve the unattached state.
+    """
+    scheduler = LeastRecentlyAssignedScheduler()
+
+    with pytest.raises(
+        ValueError,
+        match="System cannot be None"
+    ):
+        scheduler.set_system(None)
+
+    assert scheduler.system is None
+    assert scheduler.assignment_count == 0
+    assert scheduler.last_assigned == {}
+
+
+def test_set_system_rejects_different_system(mock_system):
+    """
+    Verify that a scheduler already attached to one
+    System cannot be attached to another System.
+    """
+    scheduler = create_scheduler(mock_system)
+
+    other_system = create_system(2)
+
+    with pytest.raises(
+        ValueError,
+        match="already attached to another System"
+    ):
+        scheduler.set_system(other_system)
+
+    assert scheduler.system is mock_system
+    assert scheduler.last_assigned == {
+        0: -1,
+        1: -1,
+        2: -1,
+    }
+
+
+def test_set_system_same_system_is_idempotent(
+    scheduler,
+    mock_system,
+    passenger
+):
+    """
+    Reattaching the same System must not clear
+    assignment history.
+
+    This is important because the scheduler is stateful.
+    """
+    scheduler.select_elevator(passenger)
+    scheduler.select_elevator(passenger)
+
+    original_count = scheduler.assignment_count
+    original_history = scheduler.last_assigned.copy()
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+    assert scheduler.assignment_count == original_count
+    assert scheduler.last_assigned == original_history
+
+
+def test_selection_after_deferred_attachment(
+    mock_system,
+    elevators,
+    passenger
+):
+    """
+    Verify that a scheduler becomes operational
+    after set_system() initializes its history.
+    """
+    scheduler = LeastRecentlyAssignedScheduler()
+
+    scheduler.set_system(mock_system)
+
+    selected = scheduler.select_elevator(passenger)
+
+    assert selected is elevators[0]
+    assert scheduler.assignment_count == 1
+    assert scheduler.last_assigned[0] == 0
 
 
 # ========================================================
@@ -136,8 +298,8 @@ def test_select_first_elevator(
     passenger
 ):
     """
-    Verify that the first passenger is assigned
-    to Elevator 0 when all elevators are eligible.
+    The first request selects elevator zero when
+    all elevators are eligible and never assigned.
     """
     selected = scheduler.select_elevator(passenger)
 
@@ -157,8 +319,8 @@ def test_select_second_elevator(
     passenger
 ):
     """
-    Verify that the second assignment selects
-    an elevator that has never been assigned.
+    The second request selects an elevator that
+    has never received an assignment.
     """
     first = scheduler.select_elevator(passenger)
     second = scheduler.select_elevator(passenger)
@@ -181,8 +343,8 @@ def test_select_all_elevators(
     passenger
 ):
     """
-    Verify that every elevator receives an assignment
-    before any elevator receives a second assignment.
+    Every elevator receives one assignment before
+    any elevator receives its second assignment.
     """
     selected = [
         scheduler.select_elevator(passenger)
@@ -209,8 +371,8 @@ def test_repeated_assignment_sequence(
     passenger
 ):
     """
-    Verify the assignment sequence when all elevators
-    remain eligible.
+    With identical eligibility, least-recently-assigned
+    scheduling produces a round-robin sequence.
 
     Expected:
         0 -> 1 -> 2 -> 0 -> 1 -> 2
@@ -253,22 +415,14 @@ def test_assignment_sequence(
     num_requests
 ):
     """
-    Verify assignment ordering for different
-    numbers of elevators and requests.
+    Verify assignment ordering for different elevator
+    counts and numbers of requests.
 
-    With identical eligibility, the sequence
-    is equivalent to round robin.
+    With identical eligibility, request i selects
+    elevator i % num_elevators.
     """
-    elevators = [
-        Mock(id=i)
-        for i in range(num_elevators)
-    ]
-
-    system = Mock()
-    system.elevators = elevators
-    system.eligible_elevators.return_value = elevators
-
-    scheduler = LeastRecentlyAssignedScheduler(system)
+    system = create_system(num_elevators)
+    scheduler = create_scheduler(system)
 
     selected_ids = [
         scheduler.select_elevator(Mock()).id
@@ -295,7 +449,7 @@ def test_select_only_eligible_elevator(
     passenger
 ):
     """
-    Verify that the only eligible elevator is selected,
+    The only eligible elevator must be selected,
     regardless of other elevators' assignment histories.
     """
     mock_system.eligible_elevators.return_value = [
@@ -323,6 +477,11 @@ def test_select_oldest_among_eligible(
     """
     Verify that selection minimizes last_assigned
     among eligible elevators only.
+
+    Elevator 1: last assigned at sequence 5.
+    Elevator 2: last assigned at sequence 3.
+
+    Expected: Elevator 2.
     """
     scheduler.last_assigned = {
         0: 0,
@@ -356,8 +515,8 @@ def test_prefer_never_assigned_elevator(
     passenger
 ):
     """
-    Verify that never-assigned elevators have priority
-    over previously assigned elevators.
+    Never-assigned elevators have history -1 and
+    must be preferred over previously assigned elevators.
     """
     scheduler.last_assigned = {
         0: 5,
@@ -381,11 +540,10 @@ def test_skipped_elevator_retains_history(
     passenger
 ):
     """
-    Verify that ineligible elevators retain their
-    assignment histories.
+    Ineligible elevators retain their assignment history.
 
-    When they become eligible again, their older
-    assignment history should give them priority.
+    When they become eligible again, their older history
+    gives them priority.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[0],
@@ -415,8 +573,8 @@ def test_changing_eligibility(
     elevators
 ):
     """
-    Verify that eligibility is evaluated separately
-    for each passenger request.
+    Verify that eligibility is evaluated independently
+    for every incoming passenger request.
     """
     passengers = [
         Mock(id="P1"),
@@ -454,7 +612,7 @@ def test_changing_eligibility(
 
 
 # ========================================================
-# Tie-breaking behavior
+# Tie-breaking
 # ========================================================
 
 def test_tie_selects_first_eligible(
@@ -464,8 +622,8 @@ def test_tie_selects_first_eligible(
     passenger
 ):
     """
-    Verify that equal assignment histories are resolved
-    using eligible elevator order.
+    Equal assignment histories are resolved using
+    the order returned by System.eligible_elevators().
     """
     mock_system.eligible_elevators.return_value = [
         elevators[2],
@@ -485,8 +643,8 @@ def test_tie_after_previous_assignments(
     passenger
 ):
     """
-    Verify deterministic tie-breaking after
-    manually constructing equal assignment histories.
+    Verify deterministic tie-breaking when two elevators
+    have identical assignment sequence numbers.
     """
     scheduler.last_assigned = {
         0: 5,
@@ -518,8 +676,8 @@ def test_no_eligible_elevators(
     passenger
 ):
     """
-    Verify that unsupported journeys raise ValueError
-    without changing assignment history.
+    Unsupported journeys raise ValueError without
+    changing assignment history.
     """
     mock_system.eligible_elevators.return_value = []
 
@@ -544,8 +702,8 @@ def test_no_eligible_after_previous_assignments(
     passenger
 ):
     """
-    Verify that a failed assignment does not modify
-    existing assignment history.
+    A failed assignment must not modify previously
+    recorded assignment history.
     """
     scheduler.select_elevator(passenger)
 
@@ -562,14 +720,11 @@ def test_no_eligible_after_previous_assignments(
 
 def test_empty_system_selection():
     """
-    Verify that selection fails when the mocked System
+    Selection fails when the attached mocked System
     contains no elevators.
     """
-    system = Mock()
-    system.elevators = []
-    system.eligible_elevators.return_value = []
-
-    scheduler = LeastRecentlyAssignedScheduler(system)
+    system = create_system(0)
+    scheduler = create_scheduler(system)
 
     with pytest.raises(
         ValueError,
@@ -587,16 +742,14 @@ def test_empty_system_selection():
 
 def test_single_elevator_repeated_selection():
     """
-    Verify repeated assignments when only one elevator
-    exists and is eligible.
+    A single eligible elevator receives every assignment.
+
+    Its last_assigned sequence increases with each request.
     """
-    elevator = Mock(id=0)
+    system = create_system(1)
+    scheduler = create_scheduler(system)
 
-    system = Mock()
-    system.elevators = [elevator]
-    system.eligible_elevators.return_value = [elevator]
-
-    scheduler = LeastRecentlyAssignedScheduler(system)
+    elevator = system.elevators[0]
 
     for i in range(10):
         selected = scheduler.select_elevator(Mock())
@@ -615,8 +768,8 @@ def test_different_passengers_same_sequence(
     elevators
 ):
     """
-    Verify that passenger identity does not change
-    assignment order when eligibility is identical.
+    Passenger identity does not change assignment order
+    when eligibility remains identical.
     """
     passengers = [
         Mock(id="P1"),
@@ -644,8 +797,8 @@ def test_passenger_attributes_not_accessed(
     passenger
 ):
     """
-    Verify that the scheduler does not directly
-    inspect passenger attributes.
+    The scheduler does not directly inspect passenger
+    attributes. Eligibility is delegated to System.
     """
     scheduler.select_elevator(passenger)
 
@@ -662,8 +815,9 @@ def test_none_passenger(
     elevators
 ):
     """
-    Verify that passenger validation is delegated
-    to System.
+    Verify that passenger validation is delegated to System.
+
+    The scheduler forwards None without inspecting it.
     """
     selected = scheduler.select_elevator(None)
 
@@ -684,8 +838,9 @@ def test_scheduler_does_not_register_passenger(
     passenger
 ):
     """
-    Verify that passenger registration remains
-    System's responsibility.
+    Passenger registration remains System's responsibility.
+
+    Selecting an elevator must not enqueue the passenger.
     """
     selected = scheduler.select_elevator(passenger)
 
@@ -701,8 +856,9 @@ def test_scheduler_does_not_modify_elevator_state(
     passenger
 ):
     """
-    Verify that selection does not invoke methods
-    on the elevator objects.
+    Selection must not invoke methods on elevator objects.
+
+    Only elevator IDs are accessed.
     """
     scheduler.select_elevator(passenger)
 
@@ -720,11 +876,12 @@ def test_independent_scheduler_instances(
     passenger
 ):
     """
-    Verify that separate scheduler instances maintain
-    independent assignment histories.
+    Separate scheduler instances maintain independent
+    assignment histories, even when attached to
+    the same System.
     """
-    scheduler1 = LeastRecentlyAssignedScheduler(mock_system)
-    scheduler2 = LeastRecentlyAssignedScheduler(mock_system)
+    scheduler1 = create_scheduler(mock_system)
+    scheduler2 = create_scheduler(mock_system)
 
     scheduler1.select_elevator(passenger)
     scheduler1.select_elevator(passenger)
@@ -756,7 +913,10 @@ def test_large_number_of_requests(
     passenger
 ):
     """
-    Verify assignment ordering over many requests.
+    Verify correct assignment history over many requests.
+
+    With identical eligibility, selection cycles through
+    elevators in ascending order.
     """
     num_requests = 1000
 
@@ -777,10 +937,6 @@ def test_large_number_of_requests(
         assert scheduler.last_assigned[elevator.id] == expected
 
 
-# ========================================================
-# Elevator reference semantics
-# ========================================================
-
 def test_scheduler_returns_original_elevator(
     scheduler,
     elevators,
@@ -788,7 +944,7 @@ def test_scheduler_returns_original_elevator(
 ):
     """
     Verify that the scheduler returns the original
-    Elevator object rather than an ID or copy.
+    Elevator object, not its ID or a copy.
     """
     selected = scheduler.select_elevator(passenger)
 
@@ -801,14 +957,10 @@ def test_scheduler_retains_system_reference(
 ):
     """
     Verify that the scheduler retains the original
-    System reference.
+    System object.
     """
     assert scheduler.system is mock_system
 
-
-# ========================================================
-# Additional edge cases
-# ========================================================
 
 def test_eligibility_checked_for_every_request(
     scheduler,
@@ -816,15 +968,18 @@ def test_eligibility_checked_for_every_request(
     passenger
 ):
     """
-    Verify that eligibility is evaluated separately
-    for every passenger request.
+    Verify that System.eligible_elevators() is called
+    separately for every passenger request.
     """
     num_requests = 5
 
     for _ in range(num_requests):
         scheduler.select_elevator(passenger)
 
-    assert mock_system.eligible_elevators.call_count == num_requests
+    assert (
+        mock_system.eligible_elevators.call_count
+        == num_requests
+    )
 
 
 def test_assignment_history_not_modified_for_ineligible(
@@ -834,8 +989,7 @@ def test_assignment_history_not_modified_for_ineligible(
     passenger
 ):
     """
-    Verify that ineligible elevators do not have
-    their assignment history modified.
+    Ineligible elevators must retain their history.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[1]
@@ -853,16 +1007,14 @@ def test_assignment_history_not_modified_for_ineligible(
 
 
 # ========================================================
-# Scheduler reset
+# Reset behavior
 # ========================================================
 
 def test_reset_initial_scheduler(scheduler, mock_system):
     """
-    Verify that resetting a newly initialized scheduler
-    preserves its initial state.
+    Resetting a newly attached scheduler preserves
+    its initial assignment state and System reference.
     """
-    assert scheduler.assignment_count == 0
-
     scheduler.reset()
 
     assert scheduler.assignment_count == 0
@@ -882,19 +1034,15 @@ def test_reset_after_assignments(
     passenger
 ):
     """
-    Verify that reset() clears assignment history
-    after multiple successful assignments.
+    Reset clears assignment history after multiple
+    successful assignments.
+
+    The first request after reset should select elevator 0.
     """
     assert scheduler.select_elevator(passenger) is elevators[0]
     assert scheduler.select_elevator(passenger) is elevators[1]
 
     assert scheduler.assignment_count == 2
-
-    assert scheduler.last_assigned == {
-        0: 0,
-        1: 1,
-        2: -1,
-    }
 
     scheduler.reset()
 
@@ -907,9 +1055,7 @@ def test_reset_after_assignments(
     }
 
     assert scheduler.select_elevator(passenger) is elevators[0]
-
     assert scheduler.assignment_count == 1
-    assert scheduler.last_assigned[0] == 0
 
 
 def test_reset_after_changing_eligibility(
@@ -919,20 +1065,14 @@ def test_reset_after_changing_eligibility(
     passenger
 ):
     """
-    Verify that reset() clears assignment history
-    after assignments involving different eligibility sets.
+    Reset clears history accumulated under different
+    elevator eligibility configurations.
     """
     mock_system.eligible_elevators.return_value = [
         elevators[2]
     ]
 
     assert scheduler.select_elevator(passenger) is elevators[2]
-
-    assert scheduler.last_assigned == {
-        0: -1,
-        1: -1,
-        2: 0,
-    }
 
     mock_system.eligible_elevators.return_value = [
         elevators[1]
@@ -958,13 +1098,11 @@ def test_reset_after_changing_eligibility(
 
 def test_reset_is_idempotent(scheduler, passenger):
     """
-    Verify that repeated resets produce the same state
+    Repeated resets must produce the same state
     as a single reset.
     """
     scheduler.select_elevator(passenger)
     scheduler.select_elevator(passenger)
-
-    assert scheduler.assignment_count == 2
 
     scheduler.reset()
     scheduler.reset()
@@ -985,8 +1123,8 @@ def test_reset_preserves_system_reference(
     passenger
 ):
     """
-    Verify that reset() preserves the original System
-    reference and elevator collection.
+    Reset must preserve the original System reference
+    and elevator collection.
     """
     original_system = scheduler.system
     original_elevators = scheduler.system.elevators
@@ -1006,11 +1144,11 @@ def test_reset_does_not_modify_elevators(
     passenger
 ):
     """
-    Verify that scheduler.reset() does not modify
-    individual elevators.
+    Scheduler.reset() must not modify individual elevators.
+
+    Elevator state is managed separately by System.reset().
     """
     scheduler.select_elevator(passenger)
-
     scheduler.reset()
 
     for elevator in elevators:
@@ -1025,6 +1163,9 @@ def test_reset_reproduces_assignment_sequence(
 ):
     """
     Verify deterministic replay after reset.
+
+    Given identical eligibility, the same assignment
+    sequence must be reproduced.
     """
     first_run = [
         scheduler.select_elevator(passenger)
@@ -1055,8 +1196,8 @@ def test_reset_after_failed_assignment(
     passenger
 ):
     """
-    Verify that reset() restores the initial state
-    after an unsuccessful assignment.
+    Reset restores the initial state after an
+    unsuccessful assignment attempt.
     """
     assert scheduler.select_elevator(passenger) is elevators[0]
     assert scheduler.assignment_count == 1
@@ -1092,8 +1233,10 @@ def test_reset_rebuilds_assignment_history(
     elevators
 ):
     """
-    Verify that reset() rebuilds assignment history
-    using the current System elevator collection.
+    Reset rebuilds assignment history using the
+    current System elevator collection.
+
+    Newly added elevators should receive history -1.
     """
     new_elevator = Mock(id=3)
 
@@ -1118,8 +1261,8 @@ def test_reset_creates_new_history_dictionary(
     passenger
 ):
     """
-    Verify that reset() constructs a new assignment
-    history dictionary instead of modifying the old one.
+    Reset constructs a new assignment-history dictionary
+    rather than modifying the old dictionary in place.
     """
     scheduler.select_elevator(passenger)
 

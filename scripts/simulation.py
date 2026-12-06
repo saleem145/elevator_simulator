@@ -3,6 +3,7 @@ import argparse
 from src.create_elevators import create_identical_elevators
 from src.utils.requests import load_requests
 from src.utils.logger import write_results, print_statistics
+from src.schedulers import get_scheduler
 from src.system import System
 
 
@@ -19,15 +20,20 @@ def main():
       1. Parse simulation configuration from the command line.
       2. Load passenger requests from a CSV file.
       3. Construct elevators using create_identical_elevators().
-      4. Initialize System with the constructed elevators
-         and the selected scheduling algorithm.
-      5. Execute the simulation.
-      6. Write all elevator positions to a single CSV file.
-      7. Print passenger summary statistics.
+      4. Resolve and instantiate the selected scheduler.
+      5. Initialize System with the elevators and scheduler.
+      6. Execute the simulation.
+      7. Write all elevator positions to a single CSV file.
+      8. Print passenger summary statistics.
 
     Elevator construction is handled separately from System,
     allowing future support for heterogeneous elevators,
     including zoned and express elevators.
+
+    Scheduler construction is also handled outside System.
+
+    System receives an instantiated BaseScheduler object
+    and attaches itself using scheduler.set_system().
 
     The simulation logic is implemented in System.
 
@@ -58,8 +64,6 @@ def main():
     #
     # Expected columns:
     #   time, id, source, dest
-    #
-    # This argument is required.
     parser.add_argument(
         "--input",
         required=True,
@@ -70,7 +74,6 @@ def main():
     # Number of elevators
     # ----------------------------------------------------
 
-    # Number of identical elevators to construct.
     parser.add_argument(
         "--elevators",
         type=int,
@@ -82,8 +85,6 @@ def main():
     # Number of floors
     # ----------------------------------------------------
 
-    # Total number of floors in the building.
-    #
     # Floors are indexed from 0 to num_floors - 1.
     parser.add_argument(
         "--floors",
@@ -96,8 +97,6 @@ def main():
     # Elevator capacity
     # ----------------------------------------------------
 
-    # Maximum number of passengers each elevator
-    # can carry simultaneously.
     parser.add_argument(
         "--capacity",
         type=int,
@@ -109,8 +108,6 @@ def main():
     # Direction-selection heuristic
     # ----------------------------------------------------
 
-    # Direction-selection heuristic used by each elevator.
-    #
     # Each Elevator creates its own heuristic instance.
     #
     # Supported heuristics:
@@ -136,9 +133,17 @@ def main():
     #   - estimated_wait_time_scheduler
     #   - estimated_travel_time_scheduler
     #   - estimated_total_time_scheduler
+    #   - estimated_max_wait_time_scheduler
+    #   - estimated_total_wait_time_scheduler
+    #   - onboard_passenger_count_scheduler
+    #   - waiting_passenger_count_scheduler
     #
-    # The scheduler is resolved by System through
-    # the get_scheduler() registry.
+    # The scheduler name is resolved using get_scheduler().
+    #
+    # The scheduler is instantiated without System.
+    #
+    # System.__init__() subsequently calls
+    # scheduler.set_system(self).
     parser.add_argument(
         "--scheduler",
         type=str,
@@ -219,19 +224,58 @@ def main():
     )
 
     # ----------------------------------------------------
+    # Resolve scheduler class
+    # ----------------------------------------------------
+
+    # Convert the scheduler name supplied on the
+    # command line into its implementation class.
+    #
+    # get_scheduler() returns:
+    #
+    #   - The scheduler class if recognized.
+    #   - None if the name is unsupported.
+    scheduler_class = get_scheduler(args.scheduler)
+
+    # Reject unsupported scheduler names.
+    if scheduler_class is None:
+        parser.error(
+            f"Unknown scheduler: {args.scheduler}"
+        )
+
+    # ----------------------------------------------------
+    # Instantiate scheduler
+    # ----------------------------------------------------
+
+    # Construct the scheduler without a System reference.
+    #
+    # BaseScheduler.__init__() initializes:
+    #
+    #   self.system = None
+    #
+    # System will attach itself later.
+    scheduler = scheduler_class()
+
+    # ----------------------------------------------------
     # Initialize elevator system
     # ----------------------------------------------------
 
-    # System receives the instantiated elevator collection.
+    # System receives:
+    #   - The instantiated elevator collection.
+    #   - The instantiated scheduler object.
     #
-    # It does not construct elevators internally.
+    # System validates the scheduler and calls:
     #
-    # The selected scheduler receives the System instance
-    # and uses System.eligible_elevators() to determine
-    # which elevators can serve each passenger.
+    #   scheduler.set_system(self)
+    #
+    # This allows the scheduler to access:
+    #   - System.elevators
+    #   - System.current_time
+    #   - System.eligible_elevators()
+    #
+    # System does not construct schedulers internally.
     system = System(
         elevators=elevators,
-        scheduler=args.scheduler
+        scheduler=scheduler
     )
 
     # ----------------------------------------------------

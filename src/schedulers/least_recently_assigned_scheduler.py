@@ -39,13 +39,9 @@ class LeastRecentlyAssignedScheduler(BaseScheduler):
     # Initialization
     # --------------------------------------------------------
 
-    def __init__(self, system):
+    def __init__(self):
         """
         Initialize the least-recently-assigned scheduler.
-
-        Args:
-            system:
-                System instance managing the elevators.
 
         Each elevator is initially assigned a sequence
         number of -1, indicating that it has never
@@ -55,7 +51,7 @@ class LeastRecentlyAssignedScheduler(BaseScheduler):
         """
 
         # Initialize the base scheduler with System.
-        super().__init__(system)
+        super().__init__()
 
         # Monotonically increasing assignment sequence.
         #
@@ -65,14 +61,26 @@ class LeastRecentlyAssignedScheduler(BaseScheduler):
         self.assignment_count = 0
 
         # Track the last assignment sequence for each elevator.
-        #
-        # A value of -1 indicates that the elevator has
-        # never been assigned a passenger.
-        self.last_assigned = {
-            elevator.id: -1
-            for elevator in self.system.elevators
-        }
+        self.last_assigned = {}
 
+    # --------------------------------------------------------
+    # Set system
+    # --------------------------------------------------------
+
+    def set_system(self, system):
+        """
+        Attach System and initialize assignment history.
+
+        Repeated attachment to the same System does not
+        reset assignment history.
+        """
+
+        if self.system is system and system is not None:
+            return
+
+        super().set_system(system)
+
+        self.reset()
 
     # --------------------------------------------------------
     # Reset the scheduler
