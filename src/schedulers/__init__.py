@@ -8,3 +8,4 @@ from .estimated_total_time_scheduler import EstimatedTotalTimeScheduler
 from .estimated_total_wait_time_scheduler import EstimatedTotalWaitTimeScheduler
 from .estimated_travel_time_scheduler import EstimatedTravelTimeScheduler
 from .estimated_wait_time_scheduler import EstimatedWaitTimeScheduler
+from .weighted_cost_based_scheduler import WeightedCostBasedScheduler

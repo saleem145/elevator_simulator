@@ -1,5 +1,5 @@
-import math
-from unittest.mock import Mock, call
+
+from unittest.mock import Mock
 
 import pytest
 
@@ -23,11 +23,13 @@ from src.schedulers.waiting_passenger_count_scheduler import (
 # Constants
 # ========================================================
 
-SCHEDULER_NAMES = [
-    "estimated_wait_time_scheduler",
-    "estimated_travel_time_scheduler",
-    "waiting_passenger_count_scheduler",
-]
+def make_components():
+    """Create fresh, unattached cost-based scheduler instances."""
+    return [
+        EstimatedWaitTimeScheduler(),
+        EstimatedTravelTimeScheduler(),
+        WaitingPassengerCountScheduler(),
+    ]
 
 DEFAULT_WEIGHTS = [1.0, 0.5, 2.0]
 
@@ -89,7 +91,7 @@ def scheduler():
     set_system(), following the new scheduler lifecycle.
     """
     return WeightedCostBasedScheduler(
-        schedulers=SCHEDULER_NAMES,
+        schedulers=make_components(),
         weights=DEFAULT_WEIGHTS,
     )
 
@@ -167,8 +169,8 @@ def configure_component_costs(scheduler, costs, monkeypatch):
 
 def test_initialization(scheduler):
     """
-    Verify that construction stores scheduler names,
-    weights, and component instances.
+    Verify that construction stores component objects,
+    weights, and their original identities.
 
     System should initially be None.
     """
@@ -182,7 +184,6 @@ def test_initialization(scheduler):
 
     assert scheduler.system is None
 
-    assert scheduler.scheduler_names == SCHEDULER_NAMES
     assert scheduler.weights == DEFAULT_WEIGHTS
 
     assert len(scheduler.schedulers) == 3
@@ -190,8 +191,7 @@ def test_initialization(scheduler):
 
 def test_component_scheduler_types(scheduler):
     """
-    Verify that scheduler names are resolved to
-    the correct concrete scheduler classes.
+    Verify supplied components retain their concrete types.
     """
     assert isinstance(
         scheduler.schedulers[0],
@@ -221,7 +221,7 @@ def test_component_schedulers_initially_unattached(scheduler):
 def test_components_are_distinct_instances(scheduler):
     """
     Verify that each component scheduler is
-    independently instantiated.
+    distinct objects supplied by the caller.
     """
     assert len({
         id(component)
@@ -268,96 +268,61 @@ def test_empty_scheduler_list():
 
 
 @pytest.mark.parametrize(
-    "names,weights",
+    "num_components,weights",
     [
-        (["estimated_wait_time_scheduler"], []),
-        (
-            ["estimated_wait_time_scheduler"],
-            [1.0, 2.0]
-        ),
-        (
-            SCHEDULER_NAMES,
-            [1.0]
-        ),
+        (1, []),
+        (1, [1.0, 2.0]),
+        (3, [1.0]),
     ]
 )
 def test_constructor_rejects_mismatched_lengths(
-    names,
-    weights
+    num_components, weights
 ):
-    """
-    Scheduler names and weights must have
-    identical lengths.
-    """
+    """Scheduler and weight counts must match."""
+    components = make_components()[:num_components]
     with pytest.raises(
         ValueError,
         match="Schedulers and weights must have equal lengths"
     ):
-        WeightedCostBasedScheduler(names, weights)
-
-
-def test_constructor_rejects_unknown_scheduler():
-    """
-    Unknown scheduler names must be rejected
-    before component construction.
-    """
-    with pytest.raises(
-        ValueError,
-        match="Unknown scheduler"
-    ):
-        WeightedCostBasedScheduler(
-            ["unknown_scheduler"],
-            [1.0]
-        )
+        WeightedCostBasedScheduler(components, weights)
 
 
 @pytest.mark.parametrize(
-    "name",
-    [
-        "round_robin_scheduler",
-        "least_recently_assigned_scheduler",
-    ]
+    "invalid_component",
+    ["estimated_wait_time_scheduler", None, object(),
+     EstimatedWaitTimeScheduler]
 )
-def test_constructor_rejects_non_cost_based_scheduler(name):
-    """
-    Stateful assignment schedulers do not implement
-    the CostBasedScheduler interface and cannot
-    be used as weighted components.
-    """
-    with pytest.raises(
-        TypeError,
-        match="Scheduler is not cost-based"
-    ):
-        WeightedCostBasedScheduler(
-            [name],
-            [1.0]
-        )
+def test_constructor_rejects_non_instance(invalid_component):
+    """Names, classes, and arbitrary objects are not components."""
+    with pytest.raises(TypeError, match="CostBasedScheduler instances"):
+        WeightedCostBasedScheduler([invalid_component], [1.0])
 
 
-def test_constructor_rejects_recursive_scheduler(monkeypatch):
-    """
-    Verify that a weighted scheduler cannot contain
-    itself as a component.
+def test_constructor_rejects_non_cost_based_scheduler():
+    """Round-robin is not a cost-based scheduler."""
+    from src.schedulers.round_robin_scheduler import RoundRobinScheduler
 
-    Monkeypatch the registry to simulate registration
-    of WeightedCostBasedScheduler.
-    """
-    import src.schedulers as registry
+    with pytest.raises(TypeError, match="CostBasedScheduler instances"):
+        WeightedCostBasedScheduler([RoundRobinScheduler()], [1.0])
 
-    monkeypatch.setattr(
-        registry,
-        "get_schedulers",
-        lambda names: [WeightedCostBasedScheduler]
+
+def test_constructor_accepts_nested_weighted_scheduler():
+    """A nested weighted component is valid when it is acyclic."""
+    inner = WeightedCostBasedScheduler(
+        [EstimatedWaitTimeScheduler()], [1.0]
     )
+    outer = WeightedCostBasedScheduler([inner], [2.0])
+    assert outer.schedulers[0] is inner
 
-    with pytest.raises(
-        ValueError,
-        match="cannot contain itself"
-    ):
-        WeightedCostBasedScheduler(
-            ["weighted_cost_based_scheduler"],
-            [1.0]
-        )
+
+def test_constructor_accepts_duplicate_component_objects():
+    """Duplicate references are retained, not reconstructed."""
+    component = EstimatedWaitTimeScheduler()
+    combined = WeightedCostBasedScheduler(
+        [component, component], [1.0, 2.0]
+    )
+    assert combined.schedulers[0] is component
+    assert combined.schedulers[1] is component
 
 
 # ========================================================
@@ -383,7 +348,7 @@ def test_rejects_invalid_numeric_weights(weight):
         match="Weights must be finite and nonnegative"
     ):
         WeightedCostBasedScheduler(
-            ["estimated_wait_time_scheduler"],
+            [EstimatedWaitTimeScheduler()],
             [weight]
         )
 
@@ -411,7 +376,7 @@ def test_rejects_nonnumeric_weights(weight):
         match="Weights must be numeric"
     ):
         WeightedCostBasedScheduler(
-            ["estimated_wait_time_scheduler"],
+            [EstimatedWaitTimeScheduler()],
             [weight]
         )
 
@@ -432,7 +397,7 @@ def test_accepts_valid_weights(weights):
     Zero weights are permitted.
     """
     scheduler = WeightedCostBasedScheduler(
-        SCHEDULER_NAMES,
+        make_components(),
         weights
     )
 
@@ -447,7 +412,7 @@ def test_weights_are_copied():
     weights = [1.0, 2.0, 3.0]
 
     scheduler = WeightedCostBasedScheduler(
-        SCHEDULER_NAMES,
+        make_components(),
         weights
     )
 
@@ -456,21 +421,28 @@ def test_weights_are_copied():
     assert scheduler.weights == [1.0, 2.0, 3.0]
 
 
-def test_scheduler_names_are_copied():
+def test_component_list_is_copied():
     """
-    Verify that modifying the original name list
-    does not change stored scheduler names.
+    Verify that modifying the original component list
+    does not change the weighted scheduler's components.
     """
-    names = SCHEDULER_NAMES.copy()
+    components = make_components()
+    original_components = components.copy()
 
     scheduler = WeightedCostBasedScheduler(
-        names,
+        components,
         DEFAULT_WEIGHTS
     )
 
-    names[0] = "round_robin_scheduler"
+    components[0] = EstimatedWaitTimeScheduler()
 
-    assert scheduler.scheduler_names == SCHEDULER_NAMES
+    assert all(
+        actual is expected
+        for actual, expected in zip(
+            scheduler.schedulers,
+            original_components
+        )
+    )
 
 
 # ========================================================
@@ -591,6 +563,27 @@ def test_set_system_rejects_none(scheduler):
         match="System cannot be None"
     ):
         scheduler.set_system(None)
+
+
+def test_set_system_rejects_component_attached_elsewhere():
+    """
+    A component already attached to another System
+    cannot be incorporated into a different System.
+
+    Validation must occur before attaching the parent.
+    """
+    component = EstimatedWaitTimeScheduler()
+    first_system = Mock()
+    second_system = Mock()
+    component.set_system(first_system)
+
+    combined = WeightedCostBasedScheduler([component], [1.0])
+
+    with pytest.raises(ValueError, match="already attached"):
+        combined.set_system(second_system)
+
+    assert combined.system is None
+    assert component.system is first_system
 
 
 # ========================================================
@@ -1125,14 +1118,14 @@ def test_reset_is_idempotent(attached_scheduler):
     Repeated resets must leave the weighted
     scheduler in the same configuration.
     """
-    original_names = attached_scheduler.scheduler_names.copy()
+    original_components = list(attached_scheduler.schedulers)
     original_weights = attached_scheduler.weights.copy()
 
     attached_scheduler.reset()
     attached_scheduler.reset()
     attached_scheduler.reset()
 
-    assert attached_scheduler.scheduler_names == original_names
+    assert all(a is b for a, b in zip(attached_scheduler.schedulers, original_components))
     assert attached_scheduler.weights == original_weights
 
 
@@ -1267,12 +1260,12 @@ def test_independent_scheduler_instances(
     weight configurations while sharing the same System.
     """
     scheduler1 = WeightedCostBasedScheduler(
-        SCHEDULER_NAMES,
+        make_components(),
         [1.0, 0.0, 0.0]
     )
 
     scheduler2 = WeightedCostBasedScheduler(
-        SCHEDULER_NAMES,
+        make_components(),
         [0.0, 1.0, 0.0]
     )
 
