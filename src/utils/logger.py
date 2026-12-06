@@ -1,57 +1,166 @@
+
 from pathlib import Path
+
+import pandas as pd
+
 
 # --------------------------------------------------------
 # Write simulation results
 # --------------------------------------------------------
 
-def write_results(elevator_dfs, passenger_df, output_dir):
+def write_results(elevator_dfs, output_file):
     """
-    Write elevator and passenger simulation results to CSV files.
+    Write elevator positions to a single CSV file.
 
-    Each elevator produces a separate CSV file containing its
-    state at every simulation time step.
+    The output contains:
+      - One row per simulation time step.
+      - One column containing the simulation time.
+      - One column per elevator containing its floor.
 
-    All passenger records are written to a single CSV file.
+    Example:
+
+        time,elevator_0,elevator_1,elevator_2
+        0,0,10,19
+        1,1,10,18
+        2,2,9,17
 
     Args:
-        elevator_dfs: List of pandas DataFrames, one per elevator.
-                      Each DataFrame contains elevator positions,
-                      directions, occupancy, and passenger activity.
+        elevator_dfs:
+            List of pandas DataFrames, one per elevator.
 
-        passenger_df: DataFrame containing passenger requests,
-                      elevator assignments, pickup/dropoff times,
-                      and trip durations.
+            Each DataFrame must contain:
+              - time: Simulation timestamp.
+              - floor: Elevator position at that timestamp.
 
-        output_dir: Directory where CSV files will be written.
+            All elevator DataFrames must contain matching
+            simulation timestamps in the same order.
 
-    Output files:
-        elevator_0.csv
-        elevator_1.csv
-        ...
-        passengers.csv
+        output_file:
+            Filename of the output CSV file.
+
+            Both strings and Path objects are supported.
+
+    Returns:
+        None.
+
+    Raises:
+        ValueError:
+            If no elevator DataFrames are provided,
+            required columns are missing, or elevator
+            timestamps are inconsistent.
     """
 
-    # Convert the output directory to a Path object.
-    # This supports both strings and Path objects.
-    output_dir = Path(output_dir)
+    # ----------------------------------------------------
+    # Validate elevator data
+    # ----------------------------------------------------
 
-    # Create the output directory if it does not exist.
-    # parents=True creates missing parent directories.
-    # exist_ok=True prevents errors if it already exists.
-    output_dir.mkdir(parents=True, exist_ok=True)
+    # At least one elevator is required to generate
+    # a meaningful positions log.
+    if not elevator_dfs:
+        raise ValueError(
+            "At least one elevator DataFrame is required"
+        )
 
-    # Write each elevator's simulation history to a
-    # separate CSV file.
+    # Verify that every elevator DataFrame contains
+    # the required columns.
+    for df in elevator_dfs:
+
+        if not {"time", "floor"}.issubset(df.columns):
+            raise ValueError(
+                "Elevator DataFrame must contain "
+                "time and floor columns"
+            )
+
+    # ----------------------------------------------------
+    # Establish simulation timeline
+    # ----------------------------------------------------
+
+    # Use the first elevator's timestamps as the
+    # reference simulation timeline.
+    #
+    # Reset the index to ensure that the DataFrames
+    # can be combined by row position rather than
+    # their original pandas indices.
+    reference_times = (
+        elevator_dfs[0]["time"].reset_index(drop=True)
+    )
+
+    # ----------------------------------------------------
+    # Validate matching timestamps
+    # ----------------------------------------------------
+
+    # All elevators are updated during each simulation
+    # time step, so their recorded timestamps should match.
+    #
+    # Verify that each elevator has exactly the same
+    # timestamps in exactly the same order.
+    for df in elevator_dfs[1:]:
+
+        times = (
+            df["time"].reset_index(drop=True)
+        )
+
+        if not times.equals(reference_times):
+            raise ValueError(
+                "Elevator DataFrames must have "
+                "matching simulation timestamps"
+            )
+
+    # ----------------------------------------------------
+    # Construct combined positions DataFrame
+    # ----------------------------------------------------
+
+    # Create the output DataFrame with simulation time.
+    positions_df = pd.DataFrame({
+        "time": reference_times
+    })
+
+    # Add one column for each elevator.
+    #
+    # Each column records the elevator's floor
+    # at every simulation time step.
+    #
+    # Example:
+    #
+    #   time  elevator_0  elevator_1
+    #     0       0           10
+    #     1       1           10
+    #     2       2            9
     for i, df in enumerate(elevator_dfs):
 
-        filename = output_dir / f"elevator_{i}.csv"
+        positions_df[f"elevator_{i}"] = (
+            df["floor"].reset_index(drop=True)
+        )
 
-        # Exclude the pandas row index from the CSV output.
-        df.to_csv(filename, index=False)
+    # ----------------------------------------------------
+    # Prepare output filename
+    # ----------------------------------------------------
 
-    # Write all passenger records to a single CSV file.
-    passenger_df.to_csv(
-        output_dir / "passengers.csv",
+    # Convert the output filename to a Path object.
+    #
+    # This supports both string paths and Path objects.
+    output_file = Path(output_file)
+
+    # Create the parent directory if it does not exist.
+    #
+    # parents=True creates missing parent directories.
+    # exist_ok=True avoids errors if the directory exists.
+    output_file.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    # ----------------------------------------------------
+    # Write positions to CSV
+    # ----------------------------------------------------
+
+    # Write a single CSV file containing the positions
+    # of all elevators at every simulation time step.
+    #
+    # index=False prevents pandas from writing
+    # its internal row index as an additional column.
+    positions_df.to_csv(
+        output_file,
         index=False
     )
 
@@ -60,14 +169,13 @@ def write_results(elevator_dfs, passenger_df, output_dir):
 # Print simulation statistics
 # --------------------------------------------------------
 
-def print_statistics(elevator_dfs, passenger_df):
+def print_statistics(passenger_df):
     """
     Calculate and print summary statistics for the simulation.
 
     Statistics include:
       - Total number of passengers.
       - Number of completed passenger trips.
-      - Total simulation time.
       - Minimum, maximum, and average waiting time.
       - Minimum, maximum, and average travel time.
       - Minimum, maximum, and average total trip time.
@@ -76,14 +184,15 @@ def print_statistics(elevator_dfs, passenger_df):
     waiting, travel, and total time statistics.
 
     Args:
-        elevator_dfs: List of elevator simulation DataFrames.
-                      Used to determine simulation duration.
+        passenger_df:
+            DataFrame containing passenger lifecycle
+            timestamps and trip durations.
 
-        passenger_df: DataFrame containing passenger lifecycle
-                      timestamps and trip durations.
+    Returns:
+        None.
 
     The function prints statistics to standard output.
-    It does not modify the input DataFrames.
+    It does not modify the input DataFrame.
     """
 
     print("\nSimulation Statistics")
@@ -113,28 +222,6 @@ def print_statistics(elevator_dfs, passenger_df):
     )
 
     # ----------------------------------------------------
-    # Simulation duration
-    # ----------------------------------------------------
-
-    # Each elevator DataFrame contains one row per
-    # simulation time step.
-    #
-    # All elevators are updated at every time step,
-    # so their DataFrames normally have equal lengths.
-    #
-    # The maximum length is used as the simulation duration.
-    # If no elevator DataFrames exist, duration is zero.
-    simulation_time = (
-        max(len(df) for df in elevator_dfs)
-        if elevator_dfs else 0
-    )
-
-    print(
-        "Simulation time:",
-        simulation_time
-    )
-
-    # ----------------------------------------------------
     # Passenger timing statistics
     # ----------------------------------------------------
 
@@ -150,8 +237,8 @@ def print_statistics(elevator_dfs, passenger_df):
     #     Time from request until dropoff.
     #
     # For completed passengers:
+    #
     #     total_time = wait_time + travel_time
-
     for column in (
         "wait_time",
         "travel_time",
@@ -165,7 +252,12 @@ def print_statistics(elevator_dfs, passenger_df):
 
         print(f"\n{column}:")
 
-        # Handle simulations with no completed passengers.
+        # ------------------------------------------------
+        # Handle missing timing data
+        # ------------------------------------------------
+
+        # If no completed passengers have valid values
+        # for the selected metric, print None.
         if values.empty:
 
             print("  Minimum: None")

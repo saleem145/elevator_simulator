@@ -22,15 +22,24 @@ def main():
       4. Initialize System with the constructed elevators
          and the selected scheduling algorithm.
       5. Execute the simulation.
-      6. Write elevator and passenger results to CSV files.
-      7. Print summary statistics.
+      6. Write all elevator positions to a single CSV file.
+      7. Print passenger summary statistics.
 
     Elevator construction is handled separately from System,
     allowing future support for heterogeneous elevators,
     including zoned and express elevators.
 
     The simulation logic is implemented in System.
+
     This script handles configuration, execution, and reporting.
+
+    Output:
+        A single CSV file containing:
+          - Simulation time.
+          - Position of each elevator at every time step.
+
+        Passenger statistics are printed to standard output.
+        They are not written to a separate CSV file.
     """
 
     # ----------------------------------------------------
@@ -41,21 +50,37 @@ def main():
         description="Run an elevator simulation"
     )
 
+    # ----------------------------------------------------
+    # Input passenger requests
+    # ----------------------------------------------------
+
     # Input CSV file containing passenger requests.
     #
     # Expected columns:
     #   time, id, source, dest
+    #
+    # This argument is required.
     parser.add_argument(
         "--input",
-        required=True
+        required=True,
+        help="Input CSV file containing passenger requests"
     )
 
-    # Number of elevators to construct.
+    # ----------------------------------------------------
+    # Number of elevators
+    # ----------------------------------------------------
+
+    # Number of identical elevators to construct.
     parser.add_argument(
         "--elevators",
         type=int,
-        default=3
+        default=3,
+        help="Number of elevators (default: 3)"
     )
+
+    # ----------------------------------------------------
+    # Number of floors
+    # ----------------------------------------------------
 
     # Total number of floors in the building.
     #
@@ -63,47 +88,88 @@ def main():
     parser.add_argument(
         "--floors",
         type=int,
-        default=52
+        default=52,
+        help="Number of building floors (default: 52)"
     )
+
+    # ----------------------------------------------------
+    # Elevator capacity
+    # ----------------------------------------------------
 
     # Maximum number of passengers each elevator
     # can carry simultaneously.
     parser.add_argument(
         "--capacity",
         type=int,
-        default=4
+        default=4,
+        help="Maximum passenger capacity per elevator (default: 4)"
     )
+
+    # ----------------------------------------------------
+    # Direction-selection heuristic
+    # ----------------------------------------------------
 
     # Direction-selection heuristic used by each elevator.
     #
     # Each Elevator creates its own heuristic instance.
+    #
+    # Supported heuristics:
+    #   - nearest_request_heuristic
+    #   - longest_waiting_passenger_heuristic
     parser.add_argument(
         "--heuristic",
         type=str,
-        default="nearest_request_heuristic"
+        default="nearest_request_heuristic",
+        help="Elevator direction-selection heuristic"
     )
 
-    # Elevator scheduling algorithm.
+    # ----------------------------------------------------
+    # Elevator scheduling algorithm
+    # ----------------------------------------------------
+
+    # The scheduler determines which eligible elevator
+    # receives each incoming passenger request.
     #
-    # The scheduler selects which elevator serves
-    # each incoming passenger request.
+    # Supported schedulers:
+    #   - round_robin_scheduler
+    #   - least_recently_assigned_scheduler
+    #   - estimated_wait_time_scheduler
+    #   - estimated_travel_time_scheduler
+    #   - estimated_total_time_scheduler
+    #
+    # The scheduler is resolved by System through
+    # the get_scheduler() registry.
     parser.add_argument(
         "--scheduler",
         type=str,
-        default="round_robin_scheduler"
+        default="round_robin_scheduler",
+        help="Passenger assignment scheduling algorithm"
     )
 
-    # Directory where simulation results will be written.
+    # ----------------------------------------------------
+    # Output CSV filename
+    # ----------------------------------------------------
+
+    # Write all elevator positions to a single CSV file.
     #
-    # One CSV file is generated per elevator.
-    # Passenger results are written to passengers.csv.
+    # Example:
+    #   data/elevator_positions.csv
+    #
+    # The output contains one row per simulation time step
+    # and one column per elevator.
+    #
+    # The parent directory is created automatically
+    # by write_results() if it does not exist.
     parser.add_argument(
         "--output",
-        default="data/results",
-        help="Directory for simulation output files"
+        default="data/elevator_positions.csv",
+        help="Output CSV filename for all elevator positions"
     )
 
-    # Parse command-line arguments.
+    # ----------------------------------------------------
+    # Parse arguments
+    # ----------------------------------------------------
+
     args = parser.parse_args()
 
     # ----------------------------------------------------
@@ -118,7 +184,7 @@ def main():
     #   - Destination floor.
     #   - Request time.
     #
-    # System.run() handles validation and chronological sorting.
+    # System.run() handles chronological sorting.
     requests = load_requests(args.input)
 
     # ----------------------------------------------------
@@ -129,14 +195,18 @@ def main():
     #
     # All elevators share:
     #   - Passenger capacity.
-    #   - Building floor count.
+    #   - Served floors.
     #   - Direction-selection heuristic.
     #
-    # Their initial floors are distributed approximately
-    # evenly throughout the building.
+    # Each elevator serves every floor in the building.
+    #
+    # Initial floors are distributed approximately evenly
+    # throughout the building.
     #
     # For example, four elevators in a 52-floor building
-    # start at floors 0, 17, 34, and 51.
+    # start at floors:
+    #
+    #   0, 17, 34, 51
     #
     # Elevator creation is handled outside System so that
     # future configurations can include elevators with
@@ -152,14 +222,13 @@ def main():
     # Initialize elevator system
     # ----------------------------------------------------
 
-    # System now receives the instantiated elevators.
+    # System receives the instantiated elevator collection.
     #
-    # It no longer constructs elevators internally
-    # or accepts capacity, num_elevators, and heuristic
-    # as constructor arguments.
+    # It does not construct elevators internally.
     #
-    # The scheduler receives the elevator collection
-    # and uses it to assign passenger requests.
+    # The selected scheduler receives the System instance
+    # and uses System.eligible_elevators() to determine
+    # which elevators can serve each passenger.
     system = System(
         elevators=elevators,
         scheduler=args.scheduler
@@ -176,6 +245,7 @@ def main():
     #
     # elevator_dfs:
     #     List of pandas DataFrames, one per elevator.
+    #
     #     Each DataFrame records elevator state at every
     #     simulation time step.
     #
@@ -185,39 +255,38 @@ def main():
     elevator_dfs, passenger_df = system.run(requests)
 
     # ----------------------------------------------------
-    # Write simulation results
+    # Write elevator positions
     # ----------------------------------------------------
 
-    # Write elevator and passenger DataFrames to CSV files.
+    # Write all elevator positions to a single CSV file.
     #
-    # Example:
-    #   data/results/elevator_0.csv
-    #   data/results/elevator_1.csv
-    #   data/results/elevator_2.csv
-    #   data/results/passengers.csv
+    # Example output:
     #
-    # The number of elevator CSV files depends on --elevators.
+    #   time,elevator_0,elevator_1,elevator_2
+    #   0,0,10,19
+    #   1,1,10,18
+    #   2,2,9,17
+    #
+    # The output file contains only elevator positions.
+    # Passenger data is not written to CSV.
     write_results(
         elevator_dfs,
-        passenger_df,
         args.output
     )
 
     # ----------------------------------------------------
-    # Print simulation statistics
+    # Print passenger statistics
     # ----------------------------------------------------
 
     # Calculate and display:
     #   - Total passengers.
     #   - Completed passengers.
-    #   - Simulation duration.
     #   - Minimum, maximum, and average waiting time.
     #   - Minimum, maximum, and average travel time.
     #   - Minimum, maximum, and average total trip time.
     #
     # Reporting remains separate from System.
     print_statistics(
-        elevator_dfs,
         passenger_df
     )
 
@@ -228,5 +297,8 @@ def main():
 
 # Execute main() only when this module is run directly
 # or invoked using Python's -m option.
+#
+# Importing this module does not automatically
+# execute the simulation.
 if __name__ == "__main__":
     main()

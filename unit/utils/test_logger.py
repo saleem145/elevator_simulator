@@ -6,19 +6,25 @@ from pandas.testing import assert_frame_equal
 from src.utils.logger import write_results, print_statistics
 
 
-# --------------------------------------------------------
-# Test fixtures
-# --------------------------------------------------------
+# ========================================================
+# Fixtures
+# ========================================================
 
 @pytest.fixture
 def elevator_dfs():
     """
-    Create sample elevator DataFrames.
+    Create two sample elevator DataFrames.
 
-    Each DataFrame contains three simulation time steps.
+    Both elevators have three simulation time steps.
 
-    Two elevators are represented so that tests can
-    verify multiple output files and simulation duration.
+    Elevator 0 moves upward:
+        0 -> 1 -> 2
+
+    Elevator 1 moves downward:
+        5 -> 4 -> 3
+
+    Additional columns are included to verify that
+    write_results() exports only time and floor data.
     """
 
     elevator_0 = pd.DataFrame({
@@ -49,28 +55,34 @@ def elevator_dfs():
 @pytest.fixture
 def passenger_df():
     """
-    Create sample passenger data with three completed trips.
+    Create sample passenger data containing three
+    completed passenger trips.
 
-    Waiting times:  2, 4, 6
-    Travel times:   5, 7, 9
-    Total times:    7, 11, 15
+    Waiting times:
+        2, 4, 6
+
+    Travel times:
+        5, 7, 9
+
+    Total times:
+        7, 11, 15
 
     Expected statistics:
 
         wait_time:
-            min = 2
-            max = 6
-            avg = 4
+            Minimum = 2
+            Maximum = 6
+            Average = 4
 
         travel_time:
-            min = 5
-            max = 9
-            avg = 7
+            Minimum = 5
+            Maximum = 9
+            Average = 7
 
         total_time:
-            min = 7
-            max = 15
-            avg = 11
+            Minimum = 7
+            Maximum = 15
+            Average = 11
     """
 
     return pd.DataFrame({
@@ -87,413 +99,594 @@ def passenger_df():
     })
 
 
-# --------------------------------------------------------
+# ========================================================
 # write_results(): Directory creation
-# --------------------------------------------------------
+# ========================================================
 
 def test_write_results_creates_directory(
     tmp_path,
-    elevator_dfs,
-    passenger_df
+    elevator_dfs
 ):
     """
-    Verify that write_results() creates the output
-    directory if it does not already exist.
+    Verify that write_results() creates the parent
+    directory when it does not already exist.
+
+    The output argument is now a CSV filename,
+    not a directory.
     """
 
-    output_dir = tmp_path / "results"
+    output_file = tmp_path / "results" / "positions.csv"
 
-    assert not output_dir.exists()
+    assert not output_file.parent.exists()
 
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
+    write_results(elevator_dfs, output_file)
 
-    assert output_dir.exists()
-    assert output_dir.is_dir()
+    assert output_file.parent.exists()
+    assert output_file.parent.is_dir()
+    assert output_file.is_file()
 
 
 def test_write_results_creates_nested_directories(
     tmp_path,
-    elevator_dfs,
-    passenger_df
+    elevator_dfs
 ):
     """
-    Verify that write_results() creates missing
-    parent directories automatically.
+    Verify that missing nested parent directories
+    are created automatically.
 
-    This tests Path.mkdir(parents=True).
+    This exercises Path.mkdir(parents=True).
     """
 
-    output_dir = tmp_path / "simulation" / "run1" / "results"
-
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
+    output_file = (
+        tmp_path
+        / "simulation"
+        / "run1"
+        / "results"
+        / "positions.csv"
     )
 
-    assert output_dir.exists()
-    assert output_dir.is_dir()
+    write_results(elevator_dfs, output_file)
+
+    assert output_file.is_file()
 
 
 def test_write_results_existing_directory(
     tmp_path,
-    elevator_dfs,
-    passenger_df
+    elevator_dfs
 ):
     """
-    Verify that writing results into an existing
-    directory does not raise an exception.
+    Verify that writing into an existing directory
+    succeeds without raising an exception.
 
-    This tests Path.mkdir(exist_ok=True).
+    This exercises Path.mkdir(exist_ok=True).
     """
 
     output_dir = tmp_path / "results"
     output_dir.mkdir()
 
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
+    output_file = output_dir / "positions.csv"
 
-    assert (output_dir / "passengers.csv").exists()
+    write_results(elevator_dfs, output_file)
+
+    assert output_file.is_file()
 
 
-# --------------------------------------------------------
-# write_results(): CSV file generation
-# --------------------------------------------------------
+# ========================================================
+# write_results(): Single CSV generation
+# ========================================================
 
-def test_write_results_creates_elevator_files(
-    tmp_path,
-    elevator_dfs,
-    passenger_df
-):
-    """
-    Verify that one CSV file is created for each
-    elevator DataFrame.
-
-    Files should be named:
-        elevator_0.csv
-        elevator_1.csv
-        ...
-    """
-
-    output_dir = tmp_path / "results"
-
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
-
-    assert (output_dir / "elevator_0.csv").exists()
-    assert (output_dir / "elevator_1.csv").exists()
-
-
-def test_write_results_creates_passenger_file(
-    tmp_path,
-    elevator_dfs,
-    passenger_df
-):
-    """
-    Verify that all passenger records are written
-    to a single passengers.csv file.
-    """
-
-    output_dir = tmp_path / "results"
-
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
-
-    assert (output_dir / "passengers.csv").exists()
-
-
-def test_write_results_file_count(
-    tmp_path,
-    elevator_dfs,
-    passenger_df
-):
-    """
-    Verify that the number of generated CSV files is:
-
-        number_of_elevators + 1
-
-    The additional file contains passenger records.
-    """
-
-    output_dir = tmp_path / "results"
-
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
-
-    files = list(output_dir.glob("*.csv"))
-
-    assert len(files) == len(elevator_dfs) + 1
-
-
-# --------------------------------------------------------
-# write_results(): CSV contents
-# --------------------------------------------------------
-
-def test_write_results_elevator_contents(
-    tmp_path,
-    elevator_dfs,
-    passenger_df
-):
-    """
-    Verify that elevator CSV files contain the
-    same data as their original DataFrames.
-
-    Read the generated files back using pandas
-    and compare them to the originals.
-    """
-
-    output_dir = tmp_path / "results"
-
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
-
-    for i, expected_df in enumerate(elevator_dfs):
-
-        filename = output_dir / f"elevator_{i}.csv"
-
-        actual_df = pd.read_csv(filename)
-
-        assert_frame_equal(
-            actual_df,
-            expected_df,
-            check_dtype=False
-        )
-
-
-def test_write_results_passenger_contents(
-    tmp_path,
-    elevator_dfs,
-    passenger_df
-):
-    """
-    Verify that passengers.csv contains all
-    passenger records and expected values.
-    """
-
-    output_dir = tmp_path / "results"
-
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
-
-    actual_df = pd.read_csv(
-        output_dir / "passengers.csv"
-    )
-
-    assert_frame_equal(
-        actual_df,
-        passenger_df,
-        check_dtype=False
-    )
-
-
-def test_write_results_excludes_dataframe_index(
-    tmp_path,
-    elevator_dfs,
-    passenger_df
-):
-    """
-    Verify that pandas row indices are not written
-    as additional CSV columns.
-
-    write_results() uses index=False.
-    """
-
-    output_dir = tmp_path / "results"
-
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
-
-    actual_df = pd.read_csv(
-        output_dir / "elevator_0.csv"
-    )
-
-    assert "Unnamed: 0" not in actual_df.columns
-
-    assert list(actual_df.columns) == list(
-        elevator_dfs[0].columns
-    )
-
-
-# --------------------------------------------------------
-# write_results(): Edge cases
-# --------------------------------------------------------
-
-def test_write_results_no_elevators(
-    tmp_path,
-    passenger_df
-):
-    """
-    Verify that write_results() works when no
-    elevator DataFrames are supplied.
-
-    Only passengers.csv should be created.
-    """
-
-    output_dir = tmp_path / "results"
-
-    write_results(
-        [],
-        passenger_df,
-        output_dir
-    )
-
-    assert (output_dir / "passengers.csv").exists()
-
-    assert not (output_dir / "elevator_0.csv").exists()
-
-
-def test_write_results_empty_passengers(
+def test_write_results_creates_single_file(
     tmp_path,
     elevator_dfs
 ):
     """
-    Verify that an empty passenger DataFrame
-    with defined columns can be written to CSV.
+    Verify that write_results() creates exactly
+    one CSV file for all elevators.
 
-    The output file should contain column headers
-    but no passenger records.
+    No individual elevator files or passenger CSV
+    files should be generated.
     """
 
-    passenger_df = pd.DataFrame(
-        columns=[
-            "passenger_id",
-            "dropoff_time",
-            "wait_time",
-            "travel_time",
-            "total_time"
-        ]
-    )
-
     output_dir = tmp_path / "results"
+    output_file = output_dir / "positions.csv"
+
+    write_results(elevator_dfs, output_file)
+
+    files = list(output_dir.glob("*.csv"))
+
+    assert len(files) == 1
+    assert files[0] == output_file
+
+    assert not (output_dir / "elevator_0.csv").exists()
+    assert not (output_dir / "elevator_1.csv").exists()
+    assert not (output_dir / "passengers.csv").exists()
+
+
+def test_write_results_combined_contents(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that the output CSV contains:
+      - One time column.
+      - One column per elevator.
+      - Correct positions for every time step.
+
+    The logger must combine elevator histories
+    horizontally rather than writing separate files.
+    """
+
+    output_file = tmp_path / "positions.csv"
+
+    write_results(elevator_dfs, output_file)
+
+    actual_df = pd.read_csv(output_file)
+
+    expected_df = pd.DataFrame({
+        "time": [0, 1, 2],
+        "elevator_0": [0, 1, 2],
+        "elevator_1": [5, 4, 3],
+    })
+
+    assert_frame_equal(actual_df, expected_df)
+
+
+def test_write_results_excludes_extra_columns(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that elevator state columns other than
+    time and floor are not included in the output.
+
+    The assignment requires elevator positions,
+    not occupancy, direction, or passenger activity.
+    """
+
+    output_file = tmp_path / "positions.csv"
+
+    write_results(elevator_dfs, output_file)
+
+    actual_df = pd.read_csv(output_file)
+
+    assert list(actual_df.columns) == [
+        "time",
+        "elevator_0",
+        "elevator_1",
+    ]
+
+    assert "direction" not in actual_df.columns
+    assert "onboard_count" not in actual_df.columns
+    assert "boarded_count" not in actual_df.columns
+
+
+def test_write_results_excludes_dataframe_index(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that pandas row indices are not exported
+    as additional CSV columns.
+
+    write_results() must use index=False.
+    """
+
+    output_file = tmp_path / "positions.csv"
+
+    write_results(elevator_dfs, output_file)
+
+    actual_df = pd.read_csv(output_file)
+
+    assert "Unnamed: 0" not in actual_df.columns
+
+    assert list(actual_df.columns) == [
+        "time",
+        "elevator_0",
+        "elevator_1",
+    ]
+
+
+def test_write_results_accepts_string_path(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that output_file may be supplied as a string
+    rather than a pathlib.Path object.
+    """
+
+    output_file = tmp_path / "positions.csv"
 
     write_results(
         elevator_dfs,
-        passenger_df,
-        output_dir
+        str(output_file)
     )
 
-    actual_df = pd.read_csv(
-        output_dir / "passengers.csv"
+    assert output_file.is_file()
+
+
+def test_write_results_single_elevator(tmp_path):
+    """
+    Verify that a single elevator produces a CSV
+    containing time and elevator_0 only.
+    """
+
+    elevator_df = pd.DataFrame({
+        "time": [0, 1, 2],
+        "floor": [3, 4, 5],
+    })
+
+    output_file = tmp_path / "positions.csv"
+
+    write_results([elevator_df], output_file)
+
+    actual_df = pd.read_csv(output_file)
+
+    expected_df = pd.DataFrame({
+        "time": [0, 1, 2],
+        "elevator_0": [3, 4, 5],
+    })
+
+    assert_frame_equal(actual_df, expected_df)
+
+
+def test_write_results_three_elevators(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that the logger dynamically creates
+    one column per elevator.
+
+    This test extends the two-elevator fixture
+    with a third elevator.
+    """
+
+    elevator_2 = pd.DataFrame({
+        "time": [0, 1, 2],
+        "floor": [10, 10, 9],
+    })
+
+    all_elevators = elevator_dfs + [elevator_2]
+
+    output_file = tmp_path / "positions.csv"
+
+    write_results(all_elevators, output_file)
+
+    actual_df = pd.read_csv(output_file)
+
+    assert list(actual_df.columns) == [
+        "time",
+        "elevator_0",
+        "elevator_1",
+        "elevator_2",
+    ]
+
+    assert actual_df["elevator_2"].tolist() == [
+        10, 10, 9
+    ]
+
+
+# ========================================================
+# write_results(): Timestamp validation
+# ========================================================
+
+def test_write_results_matching_timestamps(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that elevator DataFrames with identical
+    timestamps are accepted.
+
+    All elevators must be aligned by simulation time.
+    """
+
+    output_file = tmp_path / "positions.csv"
+
+    write_results(elevator_dfs, output_file)
+
+    assert output_file.is_file()
+
+
+def test_write_results_mismatched_timestamps(tmp_path):
+    """
+    Verify that mismatched elevator timestamps
+    cause ValueError.
+
+    Combining histories with different timestamps
+    would produce incorrect elevator positions.
+    """
+
+    elevator_0 = pd.DataFrame({
+        "time": [0, 1, 2],
+        "floor": [0, 1, 2],
+    })
+
+    elevator_1 = pd.DataFrame({
+        "time": [0, 2, 3],
+        "floor": [5, 4, 3],
+    })
+
+    output_file = tmp_path / "positions.csv"
+
+    with pytest.raises(
+        ValueError,
+        match="matching simulation timestamps"
+    ):
+        write_results(
+            [elevator_0, elevator_1],
+            output_file
+        )
+
+    assert not output_file.exists()
+
+
+def test_write_results_different_lengths(tmp_path):
+    """
+    Verify that elevator histories with different
+    numbers of time steps are rejected.
+
+    Every output row must contain the positions
+    of all elevators at the same timestamp.
+    """
+
+    elevator_0 = pd.DataFrame({
+        "time": [0, 1, 2],
+        "floor": [0, 1, 2],
+    })
+
+    elevator_1 = pd.DataFrame({
+        "time": [0, 1],
+        "floor": [5, 4],
+    })
+
+    with pytest.raises(
+        ValueError,
+        match="matching simulation timestamps"
+    ):
+        write_results(
+            [elevator_0, elevator_1],
+            tmp_path / "positions.csv"
+        )
+
+
+def test_write_results_nondefault_dataframe_indices(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that the logger combines DataFrames
+    by row position rather than pandas index labels.
+
+    Different original DataFrame indices should
+    not affect the combined output.
+    """
+
+    elevator_dfs[0].index = [10, 20, 30]
+    elevator_dfs[1].index = [100, 200, 300]
+
+    output_file = tmp_path / "positions.csv"
+
+    write_results(elevator_dfs, output_file)
+
+    actual_df = pd.read_csv(output_file)
+
+    expected_df = pd.DataFrame({
+        "time": [0, 1, 2],
+        "elevator_0": [0, 1, 2],
+        "elevator_1": [5, 4, 3],
+    })
+
+    assert_frame_equal(actual_df, expected_df)
+
+
+# ========================================================
+# write_results(): Input validation
+# ========================================================
+
+def test_write_results_no_elevators(tmp_path):
+    """
+    Verify that the logger rejects an empty elevator
+    collection.
+
+    A positions log cannot be generated without
+    at least one elevator DataFrame.
+    """
+
+    output_file = tmp_path / "positions.csv"
+
+    with pytest.raises(
+        ValueError,
+        match="At least one elevator DataFrame is required"
+    ):
+        write_results([], output_file)
+
+    assert not output_file.exists()
+
+
+@pytest.mark.parametrize(
+    "missing_column",
+    [
+        "time",
+        "floor",
+    ]
+)
+def test_write_results_missing_required_columns(
+    tmp_path,
+    missing_column
+):
+    """
+    Verify that every elevator DataFrame must contain
+    both time and floor columns.
+
+    This covers missing timestamps and missing positions.
+    """
+
+    df = pd.DataFrame({
+        "time": [0, 1, 2],
+        "floor": [0, 1, 2],
+    })
+
+    df = df.drop(columns=[missing_column])
+
+    with pytest.raises(
+        ValueError,
+        match="time and floor columns"
+    ):
+        write_results(
+            [df],
+            tmp_path / "positions.csv"
+        )
+
+
+def test_write_results_missing_column_second_elevator(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that required-column validation applies
+    to every elevator, not just the first one.
+    """
+
+    elevator_dfs[1] = elevator_dfs[1].drop(
+        columns=["floor"]
     )
+
+    with pytest.raises(
+        ValueError,
+        match="time and floor columns"
+    ):
+        write_results(
+            elevator_dfs,
+            tmp_path / "positions.csv"
+        )
+
+
+# ========================================================
+# write_results(): Edge cases
+# ========================================================
+
+def test_write_results_empty_histories(tmp_path):
+    """
+    Verify that empty elevator histories with valid
+    columns produce a CSV containing only headers.
+
+    Both elevator DataFrames have matching empty
+    timestamp sequences.
+    """
+
+    elevator_0 = pd.DataFrame({
+        "time": pd.Series(dtype=int),
+        "floor": pd.Series(dtype=int),
+    })
+
+    elevator_1 = pd.DataFrame({
+        "time": pd.Series(dtype=int),
+        "floor": pd.Series(dtype=int),
+    })
+
+    output_file = tmp_path / "positions.csv"
+
+    write_results(
+        [elevator_0, elevator_1],
+        output_file
+    )
+
+    actual_df = pd.read_csv(output_file)
 
     assert actual_df.empty
-    assert list(actual_df.columns) == list(
-        passenger_df.columns
-    )
+
+    assert list(actual_df.columns) == [
+        "time",
+        "elevator_0",
+        "elevator_1",
+    ]
 
 
-def test_write_results_overwrites_existing_files(
+def test_write_results_overwrites_existing_file(
     tmp_path,
-    elevator_dfs,
-    passenger_df
+    elevator_dfs
 ):
     """
-    Verify that running write_results() again
-    overwrites existing CSV files.
+    Verify that calling write_results() again with
+    the same filename overwrites the previous CSV.
 
-    This documents the current behavior.
+    This documents the current output behavior.
     """
 
-    output_dir = tmp_path / "results"
+    output_file = tmp_path / "positions.csv"
 
-    write_results(
-        elevator_dfs,
-        passenger_df,
-        output_dir
-    )
+    # Write original elevator histories.
+    write_results(elevator_dfs, output_file)
 
-    # Modify the passenger DataFrame.
-    modified_df = passenger_df.iloc[:1].copy()
-
-    write_results(
-        elevator_dfs,
-        modified_df,
-        output_dir
-    )
-
-    actual_df = pd.read_csv(
-        output_dir / "passengers.csv"
-    )
-
-    assert len(actual_df) == 1
-    assert actual_df.iloc[0]["passenger_id"] == "P1"
-
-
-def test_write_results_does_not_modify_dataframes(
-    tmp_path,
-    elevator_dfs,
-    passenger_df
-):
-    """
-    Verify that writing results does not modify
-    the original DataFrames.
-    """
-
-    elevator_copies = [
+    # Modify the first elevator's positions.
+    modified_dfs = [
         df.copy(deep=True)
         for df in elevator_dfs
     ]
 
-    passenger_copy = passenger_df.copy(deep=True)
+    modified_dfs[0]["floor"] = [9, 8, 7]
+
+    # Write again to the same file.
+    write_results(modified_dfs, output_file)
+
+    actual_df = pd.read_csv(output_file)
+
+    assert actual_df["elevator_0"].tolist() == [
+        9, 8, 7
+    ]
+
+    assert actual_df["elevator_1"].tolist() == [
+        5, 4, 3
+    ]
+
+
+def test_write_results_does_not_modify_dataframes(
+    tmp_path,
+    elevator_dfs
+):
+    """
+    Verify that writing results does not modify
+    any original elevator DataFrame.
+
+    The logger should only read the supplied data.
+    """
+
+    copies = [
+        df.copy(deep=True)
+        for df in elevator_dfs
+    ]
 
     write_results(
         elevator_dfs,
-        passenger_df,
-        tmp_path / "results"
+        tmp_path / "positions.csv"
     )
 
     for actual, expected in zip(
         elevator_dfs,
-        elevator_copies
+        copies
     ):
         assert_frame_equal(actual, expected)
 
-    assert_frame_equal(
-        passenger_df,
-        passenger_copy
-    )
 
-
-# --------------------------------------------------------
+# ========================================================
 # print_statistics(): Passenger counts
-# --------------------------------------------------------
+# ========================================================
 
 def test_print_statistics_passenger_counts(
-    elevator_dfs,
     passenger_df,
     capsys
 ):
     """
-    Verify that the statistics output contains
-    the total and completed passenger counts.
+    Verify that statistics include:
+      - Total number of passengers.
+      - Number of completed passenger trips.
+
+    All three sample passengers have dropoff timestamps.
     """
 
-    print_statistics(elevator_dfs, passenger_df)
+    print_statistics(passenger_df)
 
     output = capsys.readouterr().out
 
@@ -501,84 +694,38 @@ def test_print_statistics_passenger_counts(
     assert "Completed passengers: 3" in output
 
 
-# --------------------------------------------------------
-# print_statistics(): Simulation duration
-# --------------------------------------------------------
-
-def test_print_statistics_simulation_time(
-    elevator_dfs,
+def test_print_statistics_no_simulation_duration(
     passenger_df,
     capsys
 ):
     """
-    Verify that simulation duration is calculated
-    from the number of elevator DataFrame rows.
+    Verify that simulation duration is no longer
+    included in the statistics output.
 
-    Both sample elevators contain three time steps.
+    The assignment does not require this statistic,
+    and print_statistics() no longer receives
+    elevator DataFrames.
     """
 
-    print_statistics(elevator_dfs, passenger_df)
+    print_statistics(passenger_df)
 
     output = capsys.readouterr().out
 
-    assert "Simulation time: 3" in output
+    assert "Simulation time:" not in output
 
 
-def test_print_statistics_different_elevator_lengths(
-    passenger_df,
-    capsys
-):
-    """
-    Verify that simulation duration uses the
-    longest elevator DataFrame.
-
-    Although System normally updates all elevators
-    equally, the reporting function supports
-    DataFrames with different lengths.
-    """
-
-    elevator_dfs = [
-        pd.DataFrame({"time": range(3)}),
-        pd.DataFrame({"time": range(7)}),
-        pd.DataFrame({"time": range(5)})
-    ]
-
-    print_statistics(elevator_dfs, passenger_df)
-
-    output = capsys.readouterr().out
-
-    assert "Simulation time: 7" in output
-
-
-def test_print_statistics_no_elevators(
-    passenger_df,
-    capsys
-):
-    """
-    Verify that simulation duration is zero when
-    no elevator DataFrames are supplied.
-    """
-
-    print_statistics([], passenger_df)
-
-    output = capsys.readouterr().out
-
-    assert "Simulation time: 0" in output
-
-
-# --------------------------------------------------------
+# ========================================================
 # print_statistics(): Waiting time
-# --------------------------------------------------------
+# ========================================================
 
 def test_print_statistics_wait_time(
-    elevator_dfs,
     passenger_df,
     capsys
 ):
     """
     Verify waiting-time statistics.
 
-    Sample waiting times are:
+    Sample waiting times:
         2, 4, 6
 
     Expected:
@@ -587,7 +734,7 @@ def test_print_statistics_wait_time(
         Average = 4
     """
 
-    print_statistics(elevator_dfs, passenger_df)
+    print_statistics(passenger_df)
 
     output = capsys.readouterr().out
 
@@ -597,19 +744,18 @@ def test_print_statistics_wait_time(
     assert "Average: 4.0" in output
 
 
-# --------------------------------------------------------
+# ========================================================
 # print_statistics(): Travel time
-# --------------------------------------------------------
+# ========================================================
 
 def test_print_statistics_travel_time(
-    elevator_dfs,
     passenger_df,
     capsys
 ):
     """
     Verify travel-time statistics.
 
-    Sample travel times are:
+    Sample travel times:
         5, 7, 9
 
     Expected:
@@ -618,7 +764,7 @@ def test_print_statistics_travel_time(
         Average = 7
     """
 
-    print_statistics(elevator_dfs, passenger_df)
+    print_statistics(passenger_df)
 
     output = capsys.readouterr().out
 
@@ -628,19 +774,18 @@ def test_print_statistics_travel_time(
     assert "Average: 7.0" in output
 
 
-# --------------------------------------------------------
+# ========================================================
 # print_statistics(): Total time
-# --------------------------------------------------------
+# ========================================================
 
 def test_print_statistics_total_time(
-    elevator_dfs,
     passenger_df,
     capsys
 ):
     """
     Verify total-time statistics.
 
-    Sample total times are:
+    Sample total times:
         7, 11, 15
 
     Expected:
@@ -649,7 +794,7 @@ def test_print_statistics_total_time(
         Average = 11
     """
 
-    print_statistics(elevator_dfs, passenger_df)
+    print_statistics(passenger_df)
 
     output = capsys.readouterr().out
 
@@ -659,23 +804,25 @@ def test_print_statistics_total_time(
     assert "Average: 11.0" in output
 
 
-# --------------------------------------------------------
+# ========================================================
 # print_statistics(): Incomplete passengers
-# --------------------------------------------------------
+# ========================================================
 
 def test_print_statistics_excludes_incomplete(
-    elevator_dfs,
     passenger_df,
     capsys
 ):
     """
-    Verify that incomplete passengers are excluded
+    Verify that incomplete passenger trips are excluded
     from timing statistics.
 
     Add a fourth passenger without a dropoff timestamp.
 
-    The total passenger count should be four,
-    but only three trips should be completed.
+    Expected:
+      - Total passengers = 4
+      - Completed passengers = 3
+
+    The averages must remain unchanged.
     """
 
     incomplete = pd.DataFrame([{
@@ -696,32 +843,29 @@ def test_print_statistics_excludes_incomplete(
         ignore_index=True
     )
 
-    print_statistics(elevator_dfs, combined_df)
+    print_statistics(combined_df)
 
     output = capsys.readouterr().out
 
     assert "Total passengers: 4" in output
     assert "Completed passengers: 3" in output
 
-    # Timing averages must still use only completed trips.
+    # Incomplete trips must not affect averages.
     assert "Average: 4.0" in output
     assert "Average: 7.0" in output
     assert "Average: 11.0" in output
 
 
-# --------------------------------------------------------
+# ========================================================
 # print_statistics(): Empty passenger data
-# --------------------------------------------------------
+# ========================================================
 
-def test_print_statistics_empty_passengers(
-    elevator_dfs,
-    capsys
-):
+def test_print_statistics_empty_passengers(capsys):
     """
-    Verify that an empty passenger DataFrame
-    produces zero counts and None timing statistics.
+    Verify that an empty passenger DataFrame produces
+    zero passenger counts and None timing statistics.
 
-    Required columns must still be present.
+    Required timing columns must still be present.
     """
 
     passenger_df = pd.DataFrame(
@@ -729,11 +873,11 @@ def test_print_statistics_empty_passengers(
             "dropoff_time",
             "wait_time",
             "travel_time",
-            "total_time"
+            "total_time",
         ]
     )
 
-    print_statistics(elevator_dfs, passenger_df)
+    print_statistics(passenger_df)
 
     output = capsys.readouterr().out
 
@@ -745,18 +889,17 @@ def test_print_statistics_empty_passengers(
     assert output.count("Average: None") == 3
 
 
-# --------------------------------------------------------
+# ========================================================
 # print_statistics(): Missing timing values
-# --------------------------------------------------------
+# ========================================================
 
 def test_print_statistics_missing_timing_values(
-    elevator_dfs,
     passenger_df,
     capsys
 ):
     """
     Verify that missing timing values are excluded
-    from the corresponding statistical calculations.
+    from the corresponding calculations.
 
     A completed passenger may have a missing timing
     value in externally supplied data.
@@ -764,50 +907,73 @@ def test_print_statistics_missing_timing_values(
     The reporting function uses dropna() to ignore it.
     """
 
-    modified_df = passenger_df.copy()
+    modified_df = passenger_df.copy(deep=True)
 
-    # Remove one waiting-time value.
+    # Remove the first waiting-time value.
     modified_df.loc[0, "wait_time"] = None
 
-    print_statistics(elevator_dfs, modified_df)
+    print_statistics(modified_df)
 
     output = capsys.readouterr().out
 
     # Remaining waiting times are 4 and 6.
+    assert "wait_time:" in output
     assert "Average: 5.0" in output
 
 
-# --------------------------------------------------------
-# print_statistics(): DataFrame preservation
-# --------------------------------------------------------
+def test_print_statistics_all_timing_values_missing(
+    passenger_df,
+    capsys
+):
+    """
+    Verify that a completed passenger can have missing
+    timing values without causing an exception.
 
-def test_print_statistics_does_not_modify_dataframes(
-    elevator_dfs,
+    All three timing columns are set to missing values.
+
+    The statistics should print None for every metric.
+    """
+
+    modified_df = passenger_df.copy(deep=True)
+
+    modified_df["wait_time"] = None
+    modified_df["travel_time"] = None
+    modified_df["total_time"] = None
+
+    print_statistics(modified_df)
+
+    output = capsys.readouterr().out
+
+    # All passengers still have dropoff timestamps.
+    assert "Completed passengers: 3" in output
+
+    assert output.count("Minimum: None") == 3
+    assert output.count("Maximum: None") == 3
+    assert output.count("Average: None") == 3
+
+
+# ========================================================
+# print_statistics(): DataFrame preservation
+# ========================================================
+
+def test_print_statistics_does_not_modify_dataframe(
     passenger_df,
     capsys
 ):
     """
     Verify that printing statistics does not modify
-    the original elevator or passenger DataFrames.
-    """
+    the original passenger DataFrame.
 
-    elevator_copies = [
-        df.copy(deep=True)
-        for df in elevator_dfs
-    ]
+    print_statistics() should only inspect the data
+    and write summary information to standard output.
+    """
 
     passenger_copy = passenger_df.copy(deep=True)
 
-    print_statistics(elevator_dfs, passenger_df)
+    print_statistics(passenger_df)
 
     # Clear captured output.
     capsys.readouterr()
-
-    for actual, expected in zip(
-        elevator_dfs,
-        elevator_copies
-    ):
-        assert_frame_equal(actual, expected)
 
     assert_frame_equal(
         passenger_df,
