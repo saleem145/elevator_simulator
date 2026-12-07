@@ -339,7 +339,7 @@ Open `htmlcov/index.html` to inspect uncovered lines and branches. A 100% covera
 
 The supplied take-home specification requests eventual service, low passenger total time, capacity/direction constraints, a discrete-time destination-dispatch model, elevator position logs, and passenger summary statistics. The repository implements these core mechanisms and extends the assignment with alternative schedulers, express/zoned configurations, and experimentation utilities.
 
-**Project time spent:** _Fill in actual hours before submission._
+**Project time spent:** 3 days (part time)
 
 **Trade-offs and further improvements:** The assumptions and limitations above summarize implementation trade-offs and potential extensions. Replace or supplement them with your own decisions and priorities before submitting.
 
