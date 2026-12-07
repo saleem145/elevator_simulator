@@ -5,8 +5,8 @@ import pytest
 from src.passenger_collection import PassengerCollection
 from src.schedulers.base_scheduler import BaseScheduler
 from src.schedulers.cost_based_scheduler import CostBasedScheduler
-from src.schedulers.onboard_passenger_count_scheduler import (
-    OnboardPassengerCountScheduler,
+from src.schedulers.passenger_count_onboard_scheduler import (
+    PassengerCountOnboardScheduler,
 )
 
 
@@ -158,7 +158,9 @@ def scheduler(mock_system):
     The constructor takes no System argument.
     System is attached using set_system().
     """
-    scheduler = OnboardPassengerCountScheduler()
+    # Preserve original absolute-count expectations in legacy tests.
+    # Normalized behavior is tested separately below.
+    scheduler = PassengerCountOnboardScheduler(normalize=False)
     scheduler.set_system(mock_system)
     return scheduler
 
@@ -181,7 +183,7 @@ def test_initialization(scheduler, mock_system):
     """
     assert isinstance(
         scheduler,
-        OnboardPassengerCountScheduler
+        PassengerCountOnboardScheduler
     )
     assert isinstance(scheduler, CostBasedScheduler)
     assert isinstance(scheduler, BaseScheduler)
@@ -202,11 +204,11 @@ def test_inherits_shared_elevator_selection(scheduler):
 def test_cost_implemented_by_concrete_scheduler(scheduler):
     """
     Verify that cost() is implemented by
-    OnboardPassengerCountScheduler.
+    PassengerCountOnboardScheduler.
     """
     assert (
         scheduler.cost.__func__
-        is OnboardPassengerCountScheduler.cost
+        is PassengerCountOnboardScheduler.cost
     )
 
 
@@ -219,7 +221,7 @@ def test_constructor_starts_without_system():
     Verify that the scheduler can be constructed
     independently of System.
     """
-    scheduler = OnboardPassengerCountScheduler()
+    scheduler = PassengerCountOnboardScheduler(normalize=False)
 
     assert scheduler.system is None
 
@@ -229,7 +231,7 @@ def test_set_system_attaches_reference(mock_system):
     Verify that set_system() stores the exact
     System object supplied.
     """
-    scheduler = OnboardPassengerCountScheduler()
+    scheduler = PassengerCountOnboardScheduler(normalize=False)
 
     scheduler.set_system(mock_system)
 
@@ -240,7 +242,7 @@ def test_set_system_rejects_none():
     """
     Verify that None is not a valid System reference.
     """
-    scheduler = OnboardPassengerCountScheduler()
+    scheduler = PassengerCountOnboardScheduler(normalize=False)
 
     with pytest.raises(
         ValueError,
@@ -256,7 +258,7 @@ def test_set_system_rejects_different_system(mock_system):
     Verify that an attached scheduler cannot be
     attached to a different System instance.
     """
-    scheduler = OnboardPassengerCountScheduler()
+    scheduler = PassengerCountOnboardScheduler(normalize=False)
     scheduler.set_system(mock_system)
 
     another_system = Mock()
@@ -275,7 +277,7 @@ def test_set_system_same_system_is_idempotent(mock_system):
     Reattaching the same System must not modify
     scheduler state.
     """
-    scheduler = OnboardPassengerCountScheduler()
+    scheduler = PassengerCountOnboardScheduler(normalize=False)
     scheduler.set_system(mock_system)
 
     original_state = scheduler.__dict__.copy()
@@ -300,7 +302,7 @@ def test_selection_after_deferred_attachment(
 
     Expected: Elevator 1.
     """
-    scheduler = OnboardPassengerCountScheduler()
+    scheduler = PassengerCountOnboardScheduler(normalize=False)
 
     assert scheduler.system is None
 
@@ -893,8 +895,8 @@ def test_independent_scheduler_instances(
     produce identical results when attached to
     the same System.
     """
-    scheduler1 = OnboardPassengerCountScheduler()
-    scheduler2 = OnboardPassengerCountScheduler()
+    scheduler1 = PassengerCountOnboardScheduler(normalize=False)
+    scheduler2 = PassengerCountOnboardScheduler(normalize=False)
 
     scheduler1.set_system(mock_system)
     scheduler2.set_system(mock_system)
@@ -949,3 +951,139 @@ def test_reset_is_idempotent(scheduler):
     scheduler.reset()
 
     assert scheduler.__dict__ == original_state
+
+
+# ========================================================
+# Normalization configuration and behavior
+# ========================================================
+
+def test_normalization_enabled_by_default():
+    """Omitting normalize must enable capacity normalization."""
+    scheduler = PassengerCountOnboardScheduler()
+    assert scheduler.normalize is True
+
+
+@pytest.mark.parametrize("normalize", [True, False])
+def test_constructor_stores_normalize_flag(normalize):
+    """Both explicitly configured modes are supported."""
+    scheduler = PassengerCountOnboardScheduler(normalize=normalize)
+    assert scheduler.normalize is normalize
+    assert scheduler.system is None
+
+
+@pytest.mark.parametrize(
+    "normalize,count,capacity,expected",
+    [
+        (True, 0, 8, 0.0),
+        (True, 1, 8, 0.125),
+        (True, 2, 8, 0.25),
+        (True, 4, 8, 0.5),
+        (True, 8, 8, 1.0),
+        (True, 3, 4, 0.75),
+        (False, 0, 8, 0),
+        (False, 1, 8, 1),
+        (False, 2, 8, 2),
+        (False, 4, 8, 4),
+        (False, 8, 8, 8),
+        (False, 3, 4, 3),
+    ]
+)
+def test_cost_with_and_without_normalization(
+    elevators, passenger, normalize, count, capacity, expected
+):
+    """Compare normalized occupancy against absolute passenger count."""
+    elevator = elevators[0]
+    elevator.capacity = capacity
+    add_onboard_passengers(elevator, count)
+    scheduler = PassengerCountOnboardScheduler(normalize=normalize)
+    assert scheduler.cost(elevator, passenger) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("normalize", [True, False])
+def test_both_directions_in_both_modes(elevators, passenger, normalize):
+    """Both onboard direction queues contribute in either mode."""
+    elevator = elevators[0]
+    elevator.capacity = 8
+    add_onboard_passengers(elevator, 2, direction="up")
+    add_onboard_passengers(elevator, 3, direction="down")
+    add_waiting_passengers(elevator, 4, direction="up")
+    scheduler = PassengerCountOnboardScheduler(normalize=normalize)
+    expected = 5 / 8 if normalize else 5
+    assert scheduler.cost(elevator, passenger) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("normalize", [True, False])
+def test_cost_changes_after_dropoff_in_both_modes(
+    elevators, passenger, normalize
+):
+    """The cost reflects dynamic occupancy changes in both modes."""
+    elevator = elevators[0]
+    elevator.capacity = 8
+    add_onboard_passengers(elevator, 3)
+    scheduler = PassengerCountOnboardScheduler(normalize=normalize)
+    divisor = 8 if normalize else 1
+    assert scheduler.cost(elevator, passenger) == pytest.approx(3 / divisor)
+    elevator.travelling_up.pop_next(10)
+    assert scheduler.cost(elevator, passenger) == pytest.approx(2 / divisor)
+
+
+@pytest.mark.parametrize("capacity", [0, -1, -10])
+def test_normalized_cost_rejects_nonpositive_capacity(
+    elevators, passenger, capacity
+):
+    """Normalization must reject zero or negative elevator capacity."""
+    elevator = elevators[0]
+    elevator.capacity = capacity
+    add_onboard_passengers(elevator, 2)
+    scheduler = PassengerCountOnboardScheduler(normalize=True)
+    with pytest.raises(ValueError, match="Elevator capacity must be positive"):
+        scheduler.cost(elevator, passenger)
+
+
+@pytest.mark.parametrize("capacity", [0, -1, -10])
+def test_unnormalized_cost_ignores_invalid_capacity(
+    elevators, passenger, capacity
+):
+    """Absolute count mode does not divide by or validate capacity."""
+    elevator = elevators[0]
+    elevator.capacity = capacity
+    add_onboard_passengers(elevator, 2)
+    scheduler = PassengerCountOnboardScheduler(normalize=False)
+    assert scheduler.cost(elevator, passenger) == 2
+
+
+def test_normalized_cost_responds_to_capacity_changes(elevators, passenger):
+    """Changing capacity changes normalized cost but not passenger count."""
+    elevator = elevators[0]
+    add_onboard_passengers(elevator, 3)
+    scheduler = PassengerCountOnboardScheduler(normalize=True)
+    elevator.capacity = 6
+    assert scheduler.cost(elevator, passenger) == pytest.approx(0.5)
+    elevator.capacity = 12
+    assert scheduler.cost(elevator, passenger) == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize("normalize,expected_id", [(True, 1), (False, 0)])
+def test_normalization_changes_elevator_selection(
+    mock_system, elevators, passenger, normalize, expected_id
+):
+    """Larger-capacity elevators may win despite higher absolute counts."""
+    elevators[0].capacity = 4
+    elevators[1].capacity = 10
+    elevators[2].capacity = 8
+    add_onboard_passengers(elevators[0], 2)   # 2/4 = 0.5
+    add_onboard_passengers(elevators[1], 3)   # 3/10 = 0.3
+    add_onboard_passengers(elevators[2], 5)   # 5/8 = 0.625
+    scheduler = PassengerCountOnboardScheduler(normalize=normalize)
+    scheduler.set_system(mock_system)
+    assert scheduler.select_elevator(passenger) is elevators[expected_id]
+
+
+@pytest.mark.parametrize("normalize", [True, False])
+def test_reset_preserves_normalization_configuration(mock_system, normalize):
+    """Reset does not change the normalization setting or System binding."""
+    scheduler = PassengerCountOnboardScheduler(normalize=normalize)
+    scheduler.set_system(mock_system)
+    scheduler.reset()
+    assert scheduler.normalize is normalize
+    assert scheduler.system is mock_system

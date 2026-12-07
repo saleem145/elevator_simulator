@@ -25,11 +25,11 @@ from src.schedulers.estimated_max_wait_time_scheduler import (
 from src.schedulers.estimated_total_wait_time_scheduler import (
     EstimatedTotalWaitTimeScheduler
 )
-from src.schedulers.onboard_passenger_count_scheduler import (
-    OnboardPassengerCountScheduler
+from src.schedulers.passenger_count_onboard_scheduler import (
+    PassengerCountOnboardScheduler
 )
-from src.schedulers.waiting_passenger_count_scheduler import (
-    WaitingPassengerCountScheduler
+from src.schedulers.passenger_count_waiting_scheduler import (
+    PassengerCountWaitingScheduler
 )
 
 
@@ -64,12 +64,12 @@ REGISTERED_SCHEDULERS = [
         EstimatedTotalWaitTimeScheduler
     ),
     (
-        "onboard_passenger_count_scheduler",
-        OnboardPassengerCountScheduler
+        "passenger_count_onboard_scheduler",
+        PassengerCountOnboardScheduler
     ),
     (
-        "waiting_passenger_count_scheduler",
-        WaitingPassengerCountScheduler
+        "passenger_count_waiting_scheduler",
+        PassengerCountWaitingScheduler
     ),
 ]
 
@@ -80,8 +80,8 @@ COST_BASED_SCHEDULERS = [
     EstimatedTotalTimeScheduler,
     EstimatedMaxWaitTimeScheduler,
     EstimatedTotalWaitTimeScheduler,
-    OnboardPassengerCountScheduler,
-    WaitingPassengerCountScheduler,
+    PassengerCountOnboardScheduler,
+    PassengerCountWaitingScheduler,
 ]
 
 
@@ -197,9 +197,13 @@ def test_repeated_scheduler_lookup(name, expected_class):
         "EstimatedTotalTimeScheduler",
         "EstimatedMaxWaitTimeScheduler",
         "EstimatedTotalWaitTimeScheduler",
+        "PassengerCountOnboardScheduler",
+        "PassengerCountWaitingScheduler",
         "OnboardPassengerCountScheduler",
         "WaitingPassengerCountScheduler",
         "LeastRecentlyAssignedScheduler",
+        "onboard_passenger_count_scheduler",
+        "waiting_passenger_count_scheduler",
         "",
         None,
         123,
@@ -244,13 +248,13 @@ def test_get_invalid_scheduler(name):
         "estimated_total_wait_time_scheduler ",
         "estimated-total-wait-time-scheduler",
 
-        "ONBOARD_PASSENGER_COUNT_SCHEDULER",
-        "onboard_passenger_count_scheduler ",
-        "onboard-passenger-count-scheduler",
+        "PASSENGER_COUNT_ONBOARD_SCHEDULER",
+        "passenger_count_onboard_scheduler ",
+        "passenger-count-onboard-scheduler",
 
-        "WAITING_PASSENGER_COUNT_SCHEDULER",
-        "waiting_passenger_count_scheduler ",
-        "waiting-passenger-count-scheduler",
+        "PASSENGER_COUNT_WAITING_SCHEDULER",
+        "passenger_count_waiting_scheduler ",
+        "passenger-count-waiting-scheduler",
 
         "LEAST_RECENTLY_ASSIGNED_SCHEDULER",
         "least_recently_assigned_scheduler ",
@@ -801,7 +805,7 @@ def test_get_schedulers_unsupported_names_preserve_positions(
     names = [
         "round_robin_scheduler",
         invalid_name,
-        "waiting_passenger_count_scheduler",
+        "passenger_count_waiting_scheduler",
     ]
 
     result = get_schedulers(names)
@@ -809,7 +813,7 @@ def test_get_schedulers_unsupported_names_preserve_positions(
     assert result == [
         RoundRobinScheduler,
         None,
-        WaitingPassengerCountScheduler,
+        PassengerCountWaitingScheduler,
     ]
 
 
@@ -820,7 +824,7 @@ def test_get_schedulers_returns_classes_not_instances():
     """
     result = get_schedulers([
         "estimated_max_wait_time_scheduler",
-        "onboard_passenger_count_scheduler",
+        "passenger_count_onboard_scheduler",
     ])
 
     assert all(
@@ -830,7 +834,7 @@ def test_get_schedulers_returns_classes_not_instances():
 
     assert result == [
         EstimatedMaxWaitTimeScheduler,
-        OnboardPassengerCountScheduler,
+        PassengerCountOnboardScheduler,
     ]
 
 

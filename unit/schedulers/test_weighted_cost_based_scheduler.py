@@ -1,4 +1,3 @@
-
 from unittest.mock import Mock
 
 import pytest
@@ -14,8 +13,8 @@ from src.schedulers.estimated_wait_time_scheduler import (
 from src.schedulers.estimated_travel_time_scheduler import (
     EstimatedTravelTimeScheduler,
 )
-from src.schedulers.waiting_passenger_count_scheduler import (
-    WaitingPassengerCountScheduler,
+from src.schedulers.passenger_count_waiting_scheduler import (
+    PassengerCountWaitingScheduler,
 )
 
 
@@ -28,7 +27,7 @@ def make_components():
     return [
         EstimatedWaitTimeScheduler(),
         EstimatedTravelTimeScheduler(),
-        WaitingPassengerCountScheduler(),
+        PassengerCountWaitingScheduler(),
     ]
 
 DEFAULT_WEIGHTS = [1.0, 0.5, 2.0]
@@ -205,7 +204,7 @@ def test_component_scheduler_types(scheduler):
 
     assert isinstance(
         scheduler.schedulers[2],
-        WaitingPassengerCountScheduler
+        PassengerCountWaitingScheduler
     )
 
 

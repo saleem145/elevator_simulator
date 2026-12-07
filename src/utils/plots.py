@@ -236,6 +236,7 @@ def plot_passengers(*passenger_dfs, bins=30):  # pragma: no cover
             if not values.empty:
 
                 mean_value = values.mean()
+                max_value = values.max()
 
                 ax.axvline(
                     mean_value,
@@ -243,6 +244,14 @@ def plot_passengers(*passenger_dfs, bins=30):  # pragma: no cover
                     linestyle="--",
                     linewidth=2,
                     label=f"Mean: {mean_value:.2f}"
+                )
+
+                ax.axvline(
+                    max_value,
+                    color="red",
+                    linestyle="--",
+                    linewidth=2,
+                    label=f"Max: {max_value:.2f}"
                 )
 
                 ax.legend()
