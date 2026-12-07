@@ -1,4 +1,5 @@
 import matplotlib.pyplot as plt
+import numpy as np
 
 def plot_elevators(*elevator_dfs): # pragma: no cover
     """
@@ -394,3 +395,224 @@ def plot_travel_distance_vs_time(*passenger_dfs):  # pragma: no cover
     plt.tight_layout()
     plt.show()
     
+
+def plot_wait_time_lorenz(*passenger_dfs):  # pragma: no cover
+    """
+    Plot Lorenz curves for passenger waiting times
+    for one or two simulations.
+
+    Each argument is a passenger DataFrame containing
+    the 'wait_time' column.
+
+    The Lorenz curve shows:
+      - X-axis: Cumulative fraction of passengers,
+                sorted by increasing waiting time.
+      - Y-axis: Cumulative fraction of total waiting time.
+
+    A diagonal line represents perfect equality,
+    where all passengers experience identical waiting times.
+
+    The Gini coefficient measures waiting-time inequality:
+
+        Gini = 1 - 2 * area_under_lorenz_curve
+
+    Layout:
+      - One simulation: 1 row x 1 column.
+      - Two simulations: 1 row x 2 columns.
+
+    Both subplots share identical x-axis and y-axis scales
+    to allow direct comparison between simulations.
+
+    Args:
+        *passenger_dfs:
+            One or two passenger DataFrames.
+
+    Returns:
+        list[float]:
+            Gini coefficient for each simulation,
+            in the same order as the input DataFrames.
+
+    Raises:
+        ValueError:
+            If the number of DataFrames is not 1 or 2.
+            If a DataFrame contains no valid waiting times.
+            If waiting times are negative or nonfinite.
+
+    Notes:
+        Missing waiting times (NaN) are excluded.
+
+        When every waiting time is zero, the Lorenz
+        curve is defined as the equality line and
+        the Gini coefficient is zero.
+
+        The function does not modify input DataFrames.
+    """
+
+    # --------------------------------------------------------
+    # Validate inputs
+    # --------------------------------------------------------
+
+    num_simulations = len(passenger_dfs)
+
+    if num_simulations not in (1, 2):
+        raise ValueError(
+            "Must provide one or two passenger DataFrames"
+        )
+
+    # --------------------------------------------------------
+    # Create subplot grid
+    # --------------------------------------------------------
+
+    fig, axes = plt.subplots(
+        1,
+        num_simulations,
+        figsize=(7 * num_simulations, 6),
+        sharex=True,
+        sharey=True,
+        squeeze=False
+    )
+
+    # Store Gini coefficients for all simulations.
+    gini_coefficients = []
+
+    # --------------------------------------------------------
+    # Plot each simulation
+    # --------------------------------------------------------
+
+    for col, passenger_df in enumerate(passenger_dfs):
+
+        ax = axes[0, col]
+
+        # ----------------------------------------------------
+        # Extract valid waiting times
+        # ----------------------------------------------------
+
+        wait_times = (
+            passenger_df["wait_time"]
+            .dropna()
+            .to_numpy(dtype=float)
+        )
+
+        if len(wait_times) == 0:
+            raise ValueError(
+                f"Simulation {col + 1}: "
+                "No valid waiting times available"
+            )
+
+        if not np.all(np.isfinite(wait_times)):
+            raise ValueError(
+                f"Simulation {col + 1}: "
+                "Waiting times must be finite"
+            )
+
+        if np.any(wait_times < 0):
+            raise ValueError(
+                f"Simulation {col + 1}: "
+                "Waiting times cannot be negative"
+            )
+
+        # ----------------------------------------------------
+        # Sort waiting times
+        # ----------------------------------------------------
+
+        wait_times = np.sort(wait_times)
+
+        n = len(wait_times)
+
+        total_wait = wait_times.sum()
+
+        # ----------------------------------------------------
+        # Cumulative passenger fraction
+        # ----------------------------------------------------
+
+        cumulative_passengers = (
+            np.arange(n + 1) / n
+        )
+
+        # ----------------------------------------------------
+        # Cumulative waiting-time fraction
+        # ----------------------------------------------------
+
+        if total_wait == 0:
+
+            # All passengers waited zero time.
+            # Define this as perfect equality.
+            cumulative_wait = (
+                cumulative_passengers.copy()
+            )
+
+        else:
+
+            cumulative_wait = np.concatenate(
+                (
+                    [0.0],
+                    np.cumsum(wait_times) / total_wait
+                )
+            )
+
+        # ----------------------------------------------------
+        # Calculate Gini coefficient
+        # ----------------------------------------------------
+
+        area = np.trapezoid(
+            cumulative_wait,
+            cumulative_passengers
+        )
+
+        gini = float(
+            1.0 - 2.0 * area
+        )
+
+        gini_coefficients.append(gini)
+
+        # ----------------------------------------------------
+        # Plot Lorenz curve
+        # ----------------------------------------------------
+
+        ax.plot(
+            cumulative_passengers,
+            cumulative_wait,
+            linewidth=2,
+            label=f"Lorenz Curve (Gini = {gini:.3f})"
+        )
+
+        # ----------------------------------------------------
+        # Plot perfect equality line
+        # ----------------------------------------------------
+
+        ax.plot(
+            [0, 1],
+            [0, 1],
+            linestyle="--",
+            label="Perfect Equality"
+        )
+
+        # ----------------------------------------------------
+        # Configure subplot
+        # ----------------------------------------------------
+
+        ax.set_title(
+            f"Simulation {col + 1}: Waiting Time Lorenz Curve"
+        )
+
+        ax.set_xlabel(
+            "Cumulative Fraction of Passengers"
+        )
+
+        if col == 0:
+            ax.set_ylabel(
+                "Cumulative Fraction of Total Waiting Time"
+            )
+
+        ax.set_xlim(0, 1)
+        ax.set_ylim(0, 1)
+
+        ax.grid(True, alpha=0.3)
+        ax.legend()
+
+    # --------------------------------------------------------
+    # Display figure
+    # --------------------------------------------------------
+
+    plt.tight_layout()
+    plt.show()
