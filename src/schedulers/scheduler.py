@@ -23,6 +23,9 @@ from .passenger_count_onboard_scheduler import (
 from .passenger_count_waiting_scheduler import (
     PassengerCountWaitingScheduler
 )
+from .passenger_count_total_scheduler import (
+    PassengerCountTotalScheduler
+)
 
 
 # ========================================================
@@ -81,9 +84,40 @@ def get_scheduler(scheduler):
             Minimizes the number of passengers
             currently onboard an elevator.
 
+            Supports optional normalization by
+            elevator capacity.
+
+            Normalized cost:
+                onboard_count / capacity
+
         passenger_count_waiting_scheduler:
             Minimizes the number of passengers
             currently waiting for pickup.
+
+            Supports optional normalization by
+            elevator capacity.
+
+            Normalized cost:
+                waiting_count / capacity
+
+        passenger_count_total_scheduler:
+            Minimizes the total number of passengers
+            assigned to an elevator.
+
+            Includes:
+              - Passengers currently onboard.
+              - Passengers waiting for pickup.
+
+            Supports optional normalization by
+            elevator capacity.
+
+            Normalized cost:
+                (onboard_count + waiting_count) / capacity
+
+            Without normalization:
+                onboard_count + waiting_count
+
+            Normalization is enabled by default.
 
     All schedulers inherit from BaseScheduler.
 
@@ -167,6 +201,13 @@ def get_scheduler(scheduler):
         return PassengerCountWaitingScheduler
 
     # ----------------------------------------------------
+    # Total passenger-count scheduling
+    # ----------------------------------------------------
+
+    if scheduler == "passenger_count_total_scheduler":
+        return PassengerCountTotalScheduler
+
+    # ----------------------------------------------------
     # Unsupported scheduler
     # ----------------------------------------------------
 
@@ -181,6 +222,9 @@ def get_schedulers(schedulers):
     """
     Return scheduler classes corresponding to a list
     of scheduler names.
+
+    This function applies get_scheduler() to each
+    supplied name and preserves the original order.
 
     Args:
         schedulers:
@@ -199,7 +243,8 @@ def get_schedulers(schedulers):
         get_schedulers([
             "round_robin_scheduler",
             "passenger_count_onboard_scheduler",
-            "passenger_count_waiting_scheduler"
+            "passenger_count_waiting_scheduler",
+            "passenger_count_total_scheduler"
         ])
 
     Returns:
@@ -207,7 +252,8 @@ def get_schedulers(schedulers):
         [
             RoundRobinScheduler,
             PassengerCountOnboardScheduler,
-            PassengerCountWaitingScheduler
+            PassengerCountWaitingScheduler,
+            PassengerCountTotalScheduler
         ]
 
     Notes:
@@ -217,6 +263,9 @@ def get_schedulers(schedulers):
 
         Scheduler instances are created separately
         by the caller.
+
+        Each scheduler can be configured independently
+        before being attached to System.
     """
 
     return [

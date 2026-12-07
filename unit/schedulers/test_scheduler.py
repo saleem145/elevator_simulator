@@ -31,6 +31,9 @@ from src.schedulers.passenger_count_onboard_scheduler import (
 from src.schedulers.passenger_count_waiting_scheduler import (
     PassengerCountWaitingScheduler
 )
+from src.schedulers.passenger_count_total_scheduler import (
+    PassengerCountTotalScheduler
+)
 
 
 # ========================================================
@@ -71,6 +74,10 @@ REGISTERED_SCHEDULERS = [
         "passenger_count_waiting_scheduler",
         PassengerCountWaitingScheduler
     ),
+    (
+        "passenger_count_total_scheduler",
+        PassengerCountTotalScheduler
+    ),
 ]
 
 
@@ -82,6 +89,7 @@ COST_BASED_SCHEDULERS = [
     EstimatedTotalWaitTimeScheduler,
     PassengerCountOnboardScheduler,
     PassengerCountWaitingScheduler,
+    PassengerCountTotalScheduler,
 ]
 
 
@@ -199,6 +207,7 @@ def test_repeated_scheduler_lookup(name, expected_class):
         "EstimatedTotalWaitTimeScheduler",
         "PassengerCountOnboardScheduler",
         "PassengerCountWaitingScheduler",
+        "PassengerCountTotalScheduler",
         "OnboardPassengerCountScheduler",
         "WaitingPassengerCountScheduler",
         "LeastRecentlyAssignedScheduler",
@@ -255,6 +264,10 @@ def test_get_invalid_scheduler(name):
         "PASSENGER_COUNT_WAITING_SCHEDULER",
         "passenger_count_waiting_scheduler ",
         "passenger-count-waiting-scheduler",
+
+        "PASSENGER_COUNT_TOTAL_SCHEDULER",
+        "passenger_count_total_scheduler ",
+        "passenger-count-total-scheduler",
 
         "LEAST_RECENTLY_ASSIGNED_SCHEDULER",
         "least_recently_assigned_scheduler ",
@@ -971,3 +984,121 @@ def test_registry_scheduler_attachment_rejects_second_system(mock_system):
         scheduler.set_system(Mock())
 
     assert scheduler.system is mock_system
+
+
+# ========================================================
+# PassengerCountTotalScheduler multiple inheritance
+# ========================================================
+
+def test_passenger_count_total_scheduler_inheritance():
+    """
+    Verify that PassengerCountTotalScheduler inherits
+    from both passenger-count schedulers.
+    """
+    assert issubclass(
+        PassengerCountTotalScheduler,
+        PassengerCountOnboardScheduler
+    )
+    assert issubclass(
+        PassengerCountTotalScheduler,
+        PassengerCountWaitingScheduler
+    )
+    assert issubclass(
+        PassengerCountTotalScheduler,
+        CostBasedScheduler
+    )
+    assert issubclass(
+        PassengerCountTotalScheduler,
+        BaseScheduler
+    )
+
+
+def test_passenger_count_total_scheduler_method_resolution_order():
+    """
+    Verify that Python resolves the diamond inheritance
+    hierarchy without duplicating shared base classes.
+    """
+    assert PassengerCountTotalScheduler.__mro__ == (
+        PassengerCountTotalScheduler,
+        PassengerCountOnboardScheduler,
+        PassengerCountWaitingScheduler,
+        CostBasedScheduler,
+        BaseScheduler,
+        ABC,
+        object
+    )
+
+
+def test_passenger_count_total_scheduler_inherited_methods():
+    """
+    Verify that total passenger-count scheduling
+    overrides cost() but inherits elevator selection.
+    """
+    scheduler = PassengerCountTotalScheduler()
+
+    assert (
+        scheduler.cost.__func__
+        is PassengerCountTotalScheduler.cost
+    )
+    assert (
+        scheduler.select_elevator.__func__
+        is CostBasedScheduler.select_elevator
+    )
+
+
+@pytest.mark.parametrize(
+    "scheduler_class",
+    [
+        PassengerCountOnboardScheduler,
+        PassengerCountWaitingScheduler,
+        PassengerCountTotalScheduler,
+    ]
+)
+def test_passenger_count_scheduler_normalization_defaults_true(
+    scheduler_class
+):
+    """
+    All passenger-count schedulers should enable
+    capacity normalization by default.
+    """
+    scheduler = scheduler_class()
+    assert scheduler.normalize is True
+
+
+@pytest.mark.parametrize(
+    "scheduler_class",
+    [
+        PassengerCountOnboardScheduler,
+        PassengerCountWaitingScheduler,
+        PassengerCountTotalScheduler,
+    ]
+)
+@pytest.mark.parametrize("normalize", [True, False])
+def test_passenger_count_scheduler_accepts_normalization_flag(
+    scheduler_class,
+    normalize
+):
+    """
+    Verify that each passenger-count scheduler accepts
+    both normalization configurations.
+    """
+    scheduler = scheduler_class(normalize=normalize)
+    assert scheduler.normalize is normalize
+
+
+def test_get_schedulers_includes_passenger_count_total():
+    """
+    Verify that the multiple-lookup helper supports
+    the new total passenger-count scheduler.
+    """
+    result = get_schedulers([
+        "passenger_count_onboard_scheduler",
+        "passenger_count_waiting_scheduler",
+        "passenger_count_total_scheduler",
+    ])
+
+    assert result == [
+        PassengerCountOnboardScheduler,
+        PassengerCountWaitingScheduler,
+        PassengerCountTotalScheduler,
+    ]
