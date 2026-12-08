@@ -308,10 +308,6 @@ def test_metrics_known_distribution():
 
     assert metrics["mean"] == pytest.approx(3.0)
     assert metrics["std"] == pytest.approx(np.sqrt(2.5))
-    assert metrics["p70"] == pytest.approx(3.8)
-    assert metrics["p80"] == pytest.approx(4.2)
-    assert metrics["p90"] == pytest.approx(4.6)
-    assert metrics["p95"] == pytest.approx(4.8)
     assert metrics["max"] == pytest.approx(5.0)
     assert metrics["gini"] == pytest.approx(4 / 15)
 
@@ -319,7 +315,7 @@ def test_metrics_known_distribution():
 def test_metrics_returns_expected_keys():
     """
     Verify that the result contains exactly
-    the eight expected metrics.
+    the four expected metrics.
     """
     values = pd.Series([1, 2, 3, 4, 5])
 
@@ -328,10 +324,6 @@ def test_metrics_returns_expected_keys():
     assert set(metrics.keys()) == {
         "mean",
         "std",
-        "p70",
-        "p80",
-        "p90",
-        "p95",
         "max",
         "gini",
     }
@@ -350,43 +342,6 @@ def test_metrics_returns_python_floats():
 
 
 # ========================================================
-# compute_metrics: Percentiles
-# ========================================================
-
-def test_metrics_percentiles():
-    """
-    Verify percentile calculations using pandas'
-    default linear interpolation.
-    """
-    values = pd.Series([0, 10, 20, 30, 40])
-
-    metrics = compute_metrics(values)
-
-    assert metrics["p70"] == pytest.approx(28.0)
-    assert metrics["p80"] == pytest.approx(32.0)
-    assert metrics["p90"] == pytest.approx(36.0)
-    assert metrics["p95"] == pytest.approx(38.0)
-
-
-def test_metrics_percentiles_are_monotonic():
-    """
-    Higher percentiles must not be smaller
-    than lower percentiles.
-    """
-    values = pd.Series([1, 3, 5, 7, 9, 11])
-
-    metrics = compute_metrics(values)
-
-    assert (
-        metrics["p70"]
-        <= metrics["p80"]
-        <= metrics["p90"]
-        <= metrics["p95"]
-        <= metrics["max"]
-    )
-
-
-# ========================================================
 # compute_metrics: Special distributions
 # ========================================================
 
@@ -395,7 +350,7 @@ def test_metrics_all_equal():
     Identical waiting times have:
       - Zero standard deviation.
       - Zero Gini coefficient.
-      - Equal percentiles.
+      - Mean equal to maximum.
     """
     values = pd.Series([5, 5, 5, 5])
 
@@ -403,10 +358,6 @@ def test_metrics_all_equal():
 
     assert metrics["mean"] == pytest.approx(5.0)
     assert metrics["std"] == pytest.approx(0.0)
-    assert metrics["p70"] == pytest.approx(5.0)
-    assert metrics["p80"] == pytest.approx(5.0)
-    assert metrics["p90"] == pytest.approx(5.0)
-    assert metrics["p95"] == pytest.approx(5.0)
     assert metrics["max"] == pytest.approx(5.0)
     assert metrics["gini"] == pytest.approx(0.0)
 
@@ -429,7 +380,7 @@ def test_metrics_single_value():
     With one observation:
       - Mean equals the observation.
       - Sample standard deviation is NaN.
-      - Percentiles equal the observation.
+      - Maximum equals the observation.
       - Gini is zero.
     """
     values = pd.Series([10])
@@ -438,10 +389,6 @@ def test_metrics_single_value():
 
     assert metrics["mean"] == pytest.approx(10.0)
     assert np.isnan(metrics["std"])
-    assert metrics["p70"] == pytest.approx(10.0)
-    assert metrics["p80"] == pytest.approx(10.0)
-    assert metrics["p90"] == pytest.approx(10.0)
-    assert metrics["p95"] == pytest.approx(10.0)
     assert metrics["max"] == pytest.approx(10.0)
     assert metrics["gini"] == pytest.approx(0.0)
 

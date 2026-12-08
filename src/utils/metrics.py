@@ -83,10 +83,6 @@ def compute_metrics(wait_times):
             Dictionary containing:
               - mean
               - std
-              - p70
-              - p80
-              - p90
-              - p95
               - max
               - gini
 
@@ -101,10 +97,6 @@ def compute_metrics(wait_times):
     return {
         "mean": float(wait_times.mean()),
         "std": float(wait_times.std()),
-        "p70": float(wait_times.quantile(0.70)),
-        "p80": float(wait_times.quantile(0.80)),
-        "p90": float(wait_times.quantile(0.90)),
-        "p95": float(wait_times.quantile(0.95)),
         "max": float(wait_times.max()),
         "gini": compute_gini(wait_times),
     }
