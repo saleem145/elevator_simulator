@@ -8,8 +8,8 @@ from src.schedulers import get_scheduler, get_schedulers
 from src.schedulers.base_scheduler import BaseScheduler
 from src.schedulers.cost_based_scheduler import CostBasedScheduler
 from src.schedulers.round_robin_scheduler import RoundRobinScheduler
-from src.schedulers.least_recently_assigned_scheduler import (
-    LeastRecentlyAssignedScheduler
+from src.schedulers.oldest_outstanding_request_scheduler import (
+    OldestOutstandingRequestScheduler
 )
 from src.schedulers.estimated_wait_time_scheduler import (
     EstimatedWaitTimeScheduler
@@ -48,8 +48,8 @@ from src.schedulers.random_scheduler import RandomScheduler
 REGISTERED_SCHEDULERS = [
     ("round_robin_scheduler", RoundRobinScheduler),
     (
-        "least_recently_assigned_scheduler",
-        LeastRecentlyAssignedScheduler
+        "oldest_outstanding_request_scheduler",
+        OldestOutstandingRequestScheduler
     ),
     (
         "estimated_wait_time_scheduler",
@@ -92,6 +92,7 @@ REGISTERED_SCHEDULERS = [
 
 
 COST_BASED_SCHEDULERS = [
+    OldestOutstandingRequestScheduler,
     EstimatedWaitTimeScheduler,
     EstimatedTravelTimeScheduler,
     EstimatedTotalTimeScheduler,
@@ -226,6 +227,9 @@ def test_repeated_scheduler_lookup(name, expected_class):
         "PassengerCountTotalScheduler",
         "FairnessBoardingOrderScheduler",
         "LeastRecentlyAssignedScheduler",
+        "least_recently_assigned_scheduler",
+        "oldest_outstanding_request",
+        "OldestOutstandingRequestScheduler",
         "onboard_passenger_count_scheduler",
         "waiting_passenger_count_scheduler",
         "passenger_boarding_order_scheduler",
@@ -273,6 +277,10 @@ def test_get_invalid_scheduler(name):
         "fairness_boarding_order_scheduler ",
         " fairness_boarding_order_scheduler",
         "fairness-boarding-order-scheduler",
+        "OLDEST_OUTSTANDING_REQUEST_SCHEDULER",
+        "oldest_outstanding_request_scheduler ",
+        " oldest_outstanding_request_scheduler",
+        "oldest-outstanding-request-scheduler",
         "RANDOM_SCHEDULER",
         "Random_Scheduler",
         "random_scheduler ",
@@ -408,22 +416,6 @@ def test_round_robin_initial_index(mock_system):
     assert scheduler.next_elevator == 0
 
 
-def test_least_recently_assigned_initial_state(mock_system):
-    """
-    Assignment history starts empty for all elevators.
-    """
-    scheduler = LeastRecentlyAssignedScheduler()
-    scheduler.set_system(mock_system)
-
-    assert scheduler.assignment_count == 0
-
-    assert scheduler.last_assigned == {
-        0: -1,
-        1: -1,
-        2: -1,
-    }
-
-
 def test_round_robin_reset(mock_system):
     """
     Reset restores the initial round-robin index.
@@ -435,31 +427,6 @@ def test_round_robin_reset(mock_system):
     scheduler.reset()
 
     assert scheduler.next_elevator == 0
-
-
-def test_least_recently_assigned_reset(mock_system):
-    """
-    Reset clears assignment history.
-    """
-    scheduler = LeastRecentlyAssignedScheduler()
-    scheduler.set_system(mock_system)
-
-    scheduler.assignment_count = 10
-    scheduler.last_assigned = {
-        0: 5,
-        1: 8,
-        2: 9,
-    }
-
-    scheduler.reset()
-
-    assert scheduler.assignment_count == 0
-
-    assert scheduler.last_assigned == {
-        0: -1,
-        1: -1,
-        2: -1,
-    }
 
 
 # ========================================================
@@ -964,7 +931,7 @@ def test_get_schedulers_matches_individual_lookup():
         "estimated_total_wait_time_scheduler",
         "fairness_boarding_order_scheduler",
         "missing_scheduler",
-        "least_recently_assigned_scheduler",
+        "oldest_outstanding_request_scheduler",
     ]
 
     expected = [
@@ -1168,3 +1135,53 @@ def test_random_scheduler_rejects_second_system(mock_system):
     with pytest.raises(ValueError, match="already attached"):
         scheduler.set_system(Mock())
     assert scheduler.system is mock_system
+
+
+# ========================================================
+# OldestOutstandingRequestScheduler registry integration
+# ========================================================
+
+def test_oldest_outstanding_request_registry_lookup():
+    assert get_scheduler(
+        "oldest_outstanding_request_scheduler"
+    ) is OldestOutstandingRequestScheduler
+
+
+def test_oldest_outstanding_request_old_name_not_registered():
+    assert get_scheduler("least_recently_assigned_scheduler") is None
+
+
+def test_oldest_outstanding_request_inherits_cost_selection():
+    scheduler = OldestOutstandingRequestScheduler()
+    assert isinstance(scheduler, CostBasedScheduler)
+    assert (
+        scheduler.select_elevator.__func__
+        is CostBasedScheduler.select_elevator
+    )
+    assert (
+        scheduler.cost.__func__
+        is OldestOutstandingRequestScheduler.cost
+    )
+
+
+def test_oldest_outstanding_request_starts_unattached():
+    scheduler = OldestOutstandingRequestScheduler()
+    assert scheduler.system is None
+    assert "assignment_count" not in scheduler.__dict__
+    assert "last_assigned" not in scheduler.__dict__
+
+
+def test_oldest_outstanding_request_reset_preserves_system(mock_system):
+    scheduler = OldestOutstandingRequestScheduler()
+    scheduler.set_system(mock_system)
+    original_state = scheduler.__dict__.copy()
+    scheduler.reset()
+    assert scheduler.system is mock_system
+    assert scheduler.__dict__ == original_state
+
+
+def test_oldest_outstanding_request_batch_lookup():
+    assert get_schedulers([
+        "oldest_outstanding_request_scheduler",
+        "random_scheduler",
+    ]) == [OldestOutstandingRequestScheduler, RandomScheduler]

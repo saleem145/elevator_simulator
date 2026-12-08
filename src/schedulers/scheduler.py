@@ -1,6 +1,6 @@
 from .round_robin_scheduler import RoundRobinScheduler
-from .least_recently_assigned_scheduler import (
-    LeastRecentlyAssignedScheduler
+from .oldest_outstanding_request_scheduler import (
+    OldestOutstandingRequestScheduler
 )
 from .estimated_wait_time_scheduler import (
     EstimatedWaitTimeScheduler
@@ -62,9 +62,32 @@ def get_scheduler(scheduler):
             Assigns requests sequentially among
             eligible elevators.
 
-        least_recently_assigned_scheduler:
-            Selects the eligible elevator that was
-            assigned a passenger least recently.
+        oldest_outstanding_request_scheduler:
+            Selects the eligible elevator whose newest
+            outstanding passenger request is oldest.
+
+            The scheduler examines:
+              - Waiting upward passengers.
+              - Waiting downward passengers.
+              - Onboard upward passengers.
+              - Onboard downward passengers.
+
+            For each elevator, it finds the maximum
+            request timestamp among all outstanding
+            passengers.
+
+            Cost:
+                latest_request_time - current_time
+
+            An elevator with no outstanding passengers
+            receives a cost of negative infinity.
+
+            This ensures empty elevators are preferred.
+
+            The scheduler does not maintain historical
+            assignment counters or timestamps.
+
+            Completed passengers are excluded.
 
         estimated_wait_time_scheduler:
             Minimizes estimated pickup waiting time
@@ -205,11 +228,11 @@ def get_scheduler(scheduler):
         return RoundRobinScheduler
 
     # ----------------------------------------------------
-    # Least-recently-assigned scheduling
+    # Oldest outstanding request scheduling
     # ----------------------------------------------------
 
-    if scheduler == "least_recently_assigned_scheduler":
-        return LeastRecentlyAssignedScheduler
+    if scheduler == "oldest_outstanding_request_scheduler":
+        return OldestOutstandingRequestScheduler
 
     # ----------------------------------------------------
     # Estimated waiting-time scheduling
@@ -316,6 +339,7 @@ def get_schedulers(schedulers):
 
         get_schedulers([
             "round_robin_scheduler",
+            "oldest_outstanding_request_scheduler",
             "passenger_count_onboard_scheduler",
             "passenger_count_waiting_scheduler",
             "passenger_count_total_scheduler",
@@ -327,6 +351,7 @@ def get_schedulers(schedulers):
 
         [
             RoundRobinScheduler,
+            OldestOutstandingRequestScheduler,
             PassengerCountOnboardScheduler,
             PassengerCountWaitingScheduler,
             PassengerCountTotalScheduler,
