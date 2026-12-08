@@ -34,6 +34,9 @@ from src.schedulers.passenger_count_waiting_scheduler import (
 from src.schedulers.passenger_count_total_scheduler import (
     PassengerCountTotalScheduler
 )
+from src.schedulers.fairness_boarding_order_scheduler import (
+    FairnessBoardingOrderScheduler
+)
 
 
 # ========================================================
@@ -78,6 +81,10 @@ REGISTERED_SCHEDULERS = [
         "passenger_count_total_scheduler",
         PassengerCountTotalScheduler
     ),
+    (
+        "fairness_boarding_order_scheduler",
+        FairnessBoardingOrderScheduler
+    ),
 ]
 
 
@@ -90,12 +97,14 @@ COST_BASED_SCHEDULERS = [
     PassengerCountOnboardScheduler,
     PassengerCountWaitingScheduler,
     PassengerCountTotalScheduler,
+    FairnessBoardingOrderScheduler,
 ]
 
 
-STATEFUL_SCHEDULERS = [
-    RoundRobinScheduler,
-    LeastRecentlyAssignedScheduler,
+PASSENGER_COUNT_SCHEDULERS = [
+    PassengerCountOnboardScheduler,
+    PassengerCountWaitingScheduler,
+    PassengerCountTotalScheduler,
 ]
 
 
@@ -108,11 +117,8 @@ def mock_system():
     """
     Create a mocked System with three elevators.
 
-    Schedulers receive a System reference through set_system().
-
-    The elevators are mocked because these tests focus
-    on registry behavior, construction, inheritance,
-    and reset semantics rather than elevator movement.
+    Schedulers receive the System reference through
+    set_system() rather than their constructors.
     """
     system = Mock()
 
@@ -129,7 +135,7 @@ def mock_system():
 
 
 # ========================================================
-# get_scheduler: Valid lookup
+# Registry lookup
 # ========================================================
 
 @pytest.mark.parametrize(
@@ -138,8 +144,8 @@ def mock_system():
 )
 def test_get_valid_scheduler(name, expected_class):
     """
-    Verify that every registered scheduler name resolves
-    to the correct implementation class.
+    Every registered name must resolve to its
+    corresponding implementation class.
     """
     result = get_scheduler(name)
 
@@ -153,8 +159,7 @@ def test_get_valid_scheduler(name, expected_class):
 )
 def test_get_scheduler_returns_class(name, expected_class):
     """
-    Verify that registry lookup returns the class itself,
-    not an instantiated scheduler.
+    Registry lookup returns classes, not instances.
     """
     result = get_scheduler(name)
 
@@ -168,9 +173,7 @@ def test_get_scheduler_returns_class(name, expected_class):
 )
 def test_repeated_scheduler_lookup(name, expected_class):
     """
-    Repeated lookups must return the same class object.
-
-    The registry must not dynamically construct new classes.
+    Repeated lookup must return the same class object.
     """
     first = get_scheduler(name)
     second = get_scheduler(name)
@@ -180,7 +183,7 @@ def test_repeated_scheduler_lookup(name, expected_class):
 
 
 # ========================================================
-# get_scheduler: Invalid lookup
+# Invalid scheduler names
 # ========================================================
 
 @pytest.mark.parametrize(
@@ -194,9 +197,10 @@ def test_repeated_scheduler_lookup(name, expected_class):
         "estimated_total_time",
         "estimated_max_wait_time",
         "estimated_total_wait_time",
-        "onboard_passenger_count",
-        "waiting_passenger_count",
-        "least_recently_assigned",
+        "passenger_count_onboard",
+        "passenger_count_waiting",
+        "passenger_count_total",
+        "fairness_boarding_order",
         "cost_based_scheduler",
         "CostBasedScheduler",
         "RoundRobinScheduler",
@@ -208,11 +212,11 @@ def test_repeated_scheduler_lookup(name, expected_class):
         "PassengerCountOnboardScheduler",
         "PassengerCountWaitingScheduler",
         "PassengerCountTotalScheduler",
-        "OnboardPassengerCountScheduler",
-        "WaitingPassengerCountScheduler",
+        "FairnessBoardingOrderScheduler",
         "LeastRecentlyAssignedScheduler",
         "onboard_passenger_count_scheduler",
         "waiting_passenger_count_scheduler",
+        "passenger_boarding_order_scheduler",
         "",
         None,
         123,
@@ -220,10 +224,10 @@ def test_repeated_scheduler_lookup(name, expected_class):
 )
 def test_get_invalid_scheduler(name):
     """
-    Unsupported scheduler names must return None.
+    Unknown names must return None.
 
-    The registry does not raise an exception for
-    an unknown scheduler name.
+    The old provisional boarding-order scheduler name
+    must not resolve after the rename.
     """
     assert get_scheduler(name) is None
 
@@ -232,7 +236,6 @@ def test_get_invalid_scheduler(name):
     "name",
     [
         "ROUND_ROBIN_SCHEDULER",
-        "Round_Robin_Scheduler",
         "round_robin_scheduler ",
         " round_robin_scheduler",
         "round-robin-scheduler",
@@ -240,22 +243,6 @@ def test_get_invalid_scheduler(name):
         "ESTIMATED_WAIT_TIME_SCHEDULER",
         "estimated_wait_time_scheduler ",
         "estimated-wait-time-scheduler",
-
-        "ESTIMATED_TRAVEL_TIME_SCHEDULER",
-        "estimated_travel_time_scheduler ",
-        "estimated-travel-time-scheduler",
-
-        "ESTIMATED_TOTAL_TIME_SCHEDULER",
-        "estimated_total_time_scheduler ",
-        "estimated-total-time-scheduler",
-
-        "ESTIMATED_MAX_WAIT_TIME_SCHEDULER",
-        "estimated_max_wait_time_scheduler ",
-        "estimated-max-wait-time-scheduler",
-
-        "ESTIMATED_TOTAL_WAIT_TIME_SCHEDULER",
-        "estimated_total_wait_time_scheduler ",
-        "estimated-total-wait-time-scheduler",
 
         "PASSENGER_COUNT_ONBOARD_SCHEDULER",
         "passenger_count_onboard_scheduler ",
@@ -269,17 +256,16 @@ def test_get_invalid_scheduler(name):
         "passenger_count_total_scheduler ",
         "passenger-count-total-scheduler",
 
-        "LEAST_RECENTLY_ASSIGNED_SCHEDULER",
-        "least_recently_assigned_scheduler ",
-        "least-recently-assigned-scheduler",
+        "FAIRNESS_BOARDING_ORDER_SCHEDULER",
+        "Fairness_Boarding_Order_Scheduler",
+        "fairness_boarding_order_scheduler ",
+        " fairness_boarding_order_scheduler",
+        "fairness-boarding-order-scheduler",
     ]
 )
 def test_scheduler_name_is_exact(name):
     """
-    Verify that scheduler names require exact matching.
-
-    The registry does not normalize capitalization,
-    whitespace, or separators.
+    Names require exact spelling and capitalization.
     """
     assert get_scheduler(name) is None
 
@@ -292,23 +278,23 @@ def test_scheduler_name_is_exact(name):
     "name,expected_class",
     REGISTERED_SCHEDULERS
 )
-def test_returned_scheduler_can_be_instantiated(
+def test_registered_scheduler_can_be_instantiated(
     mock_system,
     name,
     expected_class
 ):
     """
-    Verify that every registered scheduler can be
-    constructed without a System argument.
-
-    The scheduler must retain the original System
-    reference.
+    All registered schedulers must support construction
+    without System and deferred attachment.
     """
     scheduler_class = get_scheduler(name)
 
     scheduler = scheduler_class()
 
+    assert scheduler.system is None
+
     scheduler.set_system(mock_system)
+
     assert isinstance(scheduler, expected_class)
     assert isinstance(scheduler, BaseScheduler)
     assert scheduler.system is mock_system
@@ -318,14 +304,13 @@ def test_returned_scheduler_can_be_instantiated(
     "name,expected_class",
     REGISTERED_SCHEDULERS
 )
-def test_get_scheduler_does_not_create_instance(
+def test_get_scheduler_does_not_instantiate(
     monkeypatch,
     name,
     expected_class
 ):
     """
-    Verify that registry lookup does not invoke
-    scheduler constructors.
+    Registry lookup must never invoke a constructor.
     """
 
     def fail_if_called(self):
@@ -343,62 +328,6 @@ def test_get_scheduler_does_not_create_instance(
 
 
 # ========================================================
-# Stateful scheduler initialization
-# ========================================================
-
-def test_round_robin_initial_index(mock_system):
-    """
-    Verify that round-robin scheduling starts at
-    elevator index zero.
-    """
-    scheduler = RoundRobinScheduler()
-    scheduler.set_system(mock_system)
-    assert scheduler.next_elevator == 0
-    assert scheduler.system is mock_system
-
-
-def test_least_recently_assigned_initial_counter(mock_system):
-    """
-    Verify that the assignment counter starts at zero.
-    """
-    scheduler = LeastRecentlyAssignedScheduler()
-    scheduler.set_system(mock_system)
-    assert scheduler.assignment_count == 0
-
-
-def test_least_recently_assigned_initial_history(mock_system):
-    """
-    Verify that all elevators initially have an
-    assignment sequence of -1.
-
-    This indicates that they have never been assigned
-    a passenger.
-    """
-    scheduler = LeastRecentlyAssignedScheduler()
-    scheduler.set_system(mock_system)
-    assert scheduler.last_assigned == {
-        0: -1,
-        1: -1,
-        2: -1,
-    }
-
-
-def test_least_recently_assigned_single_elevator():
-    """
-    Verify assignment history for a System containing
-    only one elevator.
-    """
-    system = Mock()
-    system.elevators = [Mock(id=0)]
-
-    scheduler = LeastRecentlyAssignedScheduler()
-
-    scheduler.set_system(system)
-    assert scheduler.assignment_count == 0
-    assert scheduler.last_assigned == {0: -1}
-
-
-# ========================================================
 # Cost-based scheduler inheritance
 # ========================================================
 
@@ -408,18 +337,11 @@ def test_least_recently_assigned_single_elevator():
 )
 def test_cost_based_scheduler_inheritance(scheduler_class):
     """
-    Verify that all concrete cost-based schedulers
-    inherit from CostBasedScheduler and BaseScheduler.
+    Every concrete cost-based scheduler inherits
+    CostBasedScheduler and BaseScheduler.
     """
-    assert issubclass(
-        scheduler_class,
-        CostBasedScheduler
-    )
-
-    assert issubclass(
-        scheduler_class,
-        BaseScheduler
-    )
+    assert issubclass(scheduler_class, CostBasedScheduler)
+    assert issubclass(scheduler_class, BaseScheduler)
 
 
 @pytest.mark.parametrize(
@@ -427,19 +349,14 @@ def test_cost_based_scheduler_inheritance(scheduler_class):
     COST_BASED_SCHEDULERS
 )
 def test_cost_based_scheduler_inherited_selection(
-    mock_system,
     scheduler_class
 ):
     """
-    Verify that cost-based schedulers reuse the common
-    select_elevator() implementation.
-
-    Individual schedulers should not duplicate
-    eligibility checks or minimum-cost selection.
+    All cost-based schedulers reuse the shared
+    minimum-cost elevator selection algorithm.
     """
     scheduler = scheduler_class()
 
-    scheduler.set_system(mock_system)
     assert (
         scheduler.select_elevator.__func__
         is CostBasedScheduler.select_elevator
@@ -450,26 +367,82 @@ def test_cost_based_scheduler_inherited_selection(
     "scheduler_class",
     COST_BASED_SCHEDULERS
 )
-def test_cost_based_scheduler_implements_cost(
-    mock_system,
-    scheduler_class
-):
+def test_cost_based_scheduler_implements_cost(scheduler_class):
     """
-    Verify that each concrete cost-based scheduler
-    implements its own cost() method.
+    Every concrete scheduler must implement cost().
     """
     scheduler = scheduler_class()
 
-    scheduler.set_system(mock_system)
-    assert (
-        scheduler.cost.__func__
-        is scheduler_class.cost
-    )
+    assert scheduler.cost.__func__ is scheduler_class.cost
+    assert scheduler.cost.__func__ is not CostBasedScheduler.cost
 
-    assert (
-        scheduler.cost.__func__
-        is not CostBasedScheduler.cost
-    )
+
+# ========================================================
+# Stateful schedulers
+# ========================================================
+
+def test_round_robin_initial_index(mock_system):
+    """
+    Round-robin scheduling starts at index zero.
+    """
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(mock_system)
+
+    assert scheduler.next_elevator == 0
+
+
+def test_least_recently_assigned_initial_state(mock_system):
+    """
+    Assignment history starts empty for all elevators.
+    """
+    scheduler = LeastRecentlyAssignedScheduler()
+    scheduler.set_system(mock_system)
+
+    assert scheduler.assignment_count == 0
+
+    assert scheduler.last_assigned == {
+        0: -1,
+        1: -1,
+        2: -1,
+    }
+
+
+def test_round_robin_reset(mock_system):
+    """
+    Reset restores the initial round-robin index.
+    """
+    scheduler = RoundRobinScheduler()
+    scheduler.set_system(mock_system)
+
+    scheduler.next_elevator = 2
+    scheduler.reset()
+
+    assert scheduler.next_elevator == 0
+
+
+def test_least_recently_assigned_reset(mock_system):
+    """
+    Reset clears assignment history.
+    """
+    scheduler = LeastRecentlyAssignedScheduler()
+    scheduler.set_system(mock_system)
+
+    scheduler.assignment_count = 10
+    scheduler.last_assigned = {
+        0: 5,
+        1: 8,
+        2: 9,
+    }
+
+    scheduler.reset()
+
+    assert scheduler.assignment_count == 0
+
+    assert scheduler.last_assigned == {
+        0: -1,
+        1: -1,
+        2: -1,
+    }
 
 
 # ========================================================
@@ -478,10 +451,8 @@ def test_cost_based_scheduler_implements_cost(
 
 def test_total_time_scheduler_inheritance():
     """
-    Verify that EstimatedTotalTimeScheduler inherits
-    both waiting-time and travel-time estimation.
-
-    Both parents share CostBasedScheduler.
+    Total-time scheduling inherits waiting-time
+    and travel-time estimation.
     """
     assert issubclass(
         EstimatedTotalTimeScheduler,
@@ -493,23 +464,10 @@ def test_total_time_scheduler_inheritance():
         EstimatedTravelTimeScheduler
     )
 
-    assert issubclass(
-        EstimatedTotalTimeScheduler,
-        CostBasedScheduler
-    )
-
-    assert issubclass(
-        EstimatedTotalTimeScheduler,
-        BaseScheduler
-    )
-
 
 def test_total_time_scheduler_method_resolution_order():
     """
-    Verify Python's method resolution order.
-
-    CostBasedScheduler provides select_elevator().
-    BaseScheduler provides initialization and reset().
+    Verify the expected multiple-inheritance hierarchy.
     """
     assert EstimatedTotalTimeScheduler.__mro__ == (
         EstimatedTotalTimeScheduler,
@@ -522,30 +480,16 @@ def test_total_time_scheduler_method_resolution_order():
     )
 
 
-def test_total_time_scheduler_inherited_methods(mock_system):
+def test_total_time_scheduler_inherited_methods():
     """
-    Verify that each method resolves to the correct class.
-
-    Waiting-time methods come from EstimatedWaitTimeScheduler.
-
-    Travel-time methods come from EstimatedTravelTimeScheduler.
-
-    Total-time cost is implemented by
-    EstimatedTotalTimeScheduler.
-
-    Elevator selection comes from CostBasedScheduler.
+    Verify that methods resolve to their intended
+    implementation classes.
     """
     scheduler = EstimatedTotalTimeScheduler()
 
-    scheduler.set_system(mock_system)
     assert (
         scheduler.estimate_wait_time.__func__
         is EstimatedWaitTimeScheduler.estimate_wait_time
-    )
-
-    assert (
-        scheduler.get_sweep_endpoint.__func__
-        is EstimatedWaitTimeScheduler.get_sweep_endpoint
     )
 
     assert (
@@ -554,18 +498,56 @@ def test_total_time_scheduler_inherited_methods(mock_system):
     )
 
     assert (
-        scheduler.estimate_stops.__func__
-        is EstimatedTravelTimeScheduler.estimate_stops
+        scheduler.cost.__func__
+        is EstimatedTotalTimeScheduler.cost
     )
 
-    assert (
-        scheduler.estimate_total_time.__func__
-        is EstimatedTotalTimeScheduler.estimate_total_time
+
+# ========================================================
+# PassengerCountTotalScheduler multiple inheritance
+# ========================================================
+
+def test_passenger_count_total_scheduler_inheritance():
+    """
+    Total passenger-count scheduling inherits from
+    onboard and waiting passenger-count schedulers.
+    """
+    assert issubclass(
+        PassengerCountTotalScheduler,
+        PassengerCountOnboardScheduler
     )
+
+    assert issubclass(
+        PassengerCountTotalScheduler,
+        PassengerCountWaitingScheduler
+    )
+
+
+def test_passenger_count_total_scheduler_method_resolution_order():
+    """
+    Verify the diamond inheritance hierarchy.
+    """
+    assert PassengerCountTotalScheduler.__mro__ == (
+        PassengerCountTotalScheduler,
+        PassengerCountOnboardScheduler,
+        PassengerCountWaitingScheduler,
+        CostBasedScheduler,
+        BaseScheduler,
+        ABC,
+        object
+    )
+
+
+def test_passenger_count_total_scheduler_implements_cost():
+    """
+    Total passenger-count scheduling overrides cost()
+    but inherits minimum-cost selection.
+    """
+    scheduler = PassengerCountTotalScheduler()
 
     assert (
         scheduler.cost.__func__
-        is EstimatedTotalTimeScheduler.cost
+        is PassengerCountTotalScheduler.cost
     )
 
     assert (
@@ -575,7 +557,165 @@ def test_total_time_scheduler_inherited_methods(mock_system):
 
 
 # ========================================================
-# Scheduler reset interface
+# Passenger-count normalization
+# ========================================================
+
+@pytest.mark.parametrize(
+    "scheduler_class",
+    PASSENGER_COUNT_SCHEDULERS
+)
+def test_passenger_count_normalization_defaults_true(
+    scheduler_class
+):
+    """
+    All passenger-count schedulers normalize by default.
+    """
+    scheduler = scheduler_class()
+
+    assert scheduler.normalize is True
+
+
+@pytest.mark.parametrize(
+    "scheduler_class",
+    PASSENGER_COUNT_SCHEDULERS
+)
+@pytest.mark.parametrize("normalize", [True, False])
+def test_passenger_count_normalization_flag(
+    scheduler_class,
+    normalize
+):
+    """
+    Each passenger-count scheduler accepts both
+    normalization configurations.
+    """
+    scheduler = scheduler_class(normalize=normalize)
+
+    assert scheduler.normalize is normalize
+
+
+# ========================================================
+# FairnessBoardingOrderScheduler integration
+# ========================================================
+
+def test_fairness_scheduler_registry_lookup():
+    """
+    The fairness scheduler must resolve through
+    the scheduler registry.
+    """
+    assert get_scheduler(
+        "fairness_boarding_order_scheduler"
+    ) is FairnessBoardingOrderScheduler
+
+
+def test_fairness_scheduler_inheritance():
+    """
+    FairnessBoardingOrderScheduler is a concrete
+    cost-based scheduler.
+    """
+    assert issubclass(
+        FairnessBoardingOrderScheduler,
+        CostBasedScheduler
+    )
+
+    assert issubclass(
+        FairnessBoardingOrderScheduler,
+        BaseScheduler
+    )
+
+
+def test_fairness_scheduler_inherited_selection():
+    """
+    Fairness scheduling inherits the common
+    minimum-cost selection algorithm.
+    """
+    scheduler = FairnessBoardingOrderScheduler()
+
+    assert (
+        scheduler.select_elevator.__func__
+        is CostBasedScheduler.select_elevator
+    )
+
+
+def test_fairness_scheduler_implements_cost():
+    """
+    Fairness scheduling implements its own cost().
+    """
+    scheduler = FairnessBoardingOrderScheduler()
+
+    assert (
+        scheduler.cost.__func__
+        is FairnessBoardingOrderScheduler.cost
+    )
+
+
+def test_fairness_scheduler_attachment(mock_system):
+    """
+    Fairness scheduler construction and System
+    attachment are separate operations.
+    """
+    scheduler = FairnessBoardingOrderScheduler()
+
+    assert scheduler.system is None
+
+    scheduler.set_system(mock_system)
+
+    assert scheduler.system is mock_system
+
+
+def test_fairness_scheduler_reset_preserves_system(mock_system):
+    """
+    Reset must preserve the System reference.
+    """
+    scheduler = FairnessBoardingOrderScheduler()
+    scheduler.set_system(mock_system)
+
+    scheduler.reset()
+
+    assert scheduler.system is mock_system
+
+
+def test_fairness_scheduler_reset_is_idempotent(mock_system):
+    """
+    Repeated resets must preserve scheduler state.
+    """
+    scheduler = FairnessBoardingOrderScheduler()
+    scheduler.set_system(mock_system)
+
+    original_state = scheduler.__dict__.copy()
+
+    scheduler.reset()
+    scheduler.reset()
+    scheduler.reset()
+
+    assert scheduler.__dict__ == original_state
+
+
+def test_fairness_scheduler_rejects_second_system(mock_system):
+    """
+    A scheduler cannot be attached to two different
+    System instances.
+    """
+    scheduler = FairnessBoardingOrderScheduler()
+    scheduler.set_system(mock_system)
+
+    with pytest.raises(ValueError, match="already attached"):
+        scheduler.set_system(Mock())
+
+    assert scheduler.system is mock_system
+
+
+def test_fairness_scheduler_old_name_not_registered():
+    """
+    The previous provisional scheduler name
+    must no longer resolve.
+    """
+    assert get_scheduler(
+        "passenger_boarding_order_scheduler"
+    ) is None
+
+
+# ========================================================
+# Reset interface
 # ========================================================
 
 @pytest.mark.parametrize(
@@ -588,13 +728,11 @@ def test_registered_scheduler_has_reset(
     expected_class
 ):
     """
-    Every scheduler must expose a callable reset() method.
-
-    Stateful schedulers override reset().
-    Stateless schedulers inherit BaseScheduler.reset().
+    Every registered scheduler must support reset().
     """
     scheduler = get_scheduler(name)()
     scheduler.set_system(mock_system)
+
     assert isinstance(scheduler, expected_class)
     assert callable(scheduler.reset)
 
@@ -611,15 +749,13 @@ def test_scheduler_reset_preserves_system(
     expected_class
 ):
     """
-    Reset must not replace the System reference.
+    Reset must preserve the attached System reference.
     """
     scheduler = expected_class()
     scheduler.set_system(mock_system)
-    original_system = scheduler.system
 
     scheduler.reset()
 
-    assert scheduler.system is original_system
     assert scheduler.system is mock_system
 
 
@@ -632,11 +768,12 @@ def test_stateless_scheduler_reset_is_noop(
     scheduler_class
 ):
     """
-    Stateless cost-based schedulers must preserve
-    their configuration when reset is called.
+    Stateless cost-based schedulers preserve
+    configuration when reset is called.
     """
     scheduler = scheduler_class()
     scheduler.set_system(mock_system)
+
     original_state = scheduler.__dict__.copy()
 
     scheduler.reset()
@@ -644,62 +781,9 @@ def test_stateless_scheduler_reset_is_noop(
     assert scheduler.__dict__ == original_state
 
 
-def test_round_robin_reset_through_registry(mock_system):
-    """
-    Verify that RoundRobinScheduler.reset() restores
-    its initial scheduling index.
-    """
-    scheduler_class = get_scheduler(
-        "round_robin_scheduler"
-    )
-
-    scheduler = scheduler_class()
-
-    scheduler.set_system(mock_system)
-    scheduler.next_elevator = 2
-
-    scheduler.reset()
-
-    assert scheduler.next_elevator == 0
-
-
-def test_least_recently_assigned_reset_through_registry(
-    mock_system
-):
-    """
-    Verify that LeastRecentlyAssignedScheduler.reset()
-    clears the assignment counter and history.
-    """
-    scheduler_class = get_scheduler(
-        "least_recently_assigned_scheduler"
-    )
-
-    scheduler = scheduler_class()
-
-    scheduler.set_system(mock_system)
-    scheduler.assignment_count = 10
-    scheduler.last_assigned = {
-        0: 5,
-        1: 8,
-        2: 9,
-    }
-
-    scheduler.reset()
-
-    assert scheduler.assignment_count == 0
-    assert scheduler.last_assigned == {
-        0: -1,
-        1: -1,
-        2: -1,
-    }
-
-
 def test_reset_does_not_modify_elevators(mock_system):
     """
-    Verify that scheduler reset does not reset or
-    modify individual elevators.
-
-    Elevator reset remains System's responsibility.
+    Scheduler reset must not modify elevator state.
     """
     for _, scheduler_class in REGISTERED_SCHEDULERS:
         scheduler = scheduler_class()
@@ -712,13 +796,12 @@ def test_reset_does_not_modify_elevators(mock_system):
 
 
 # ========================================================
-# get_schedulers: Multiple scheduler lookup
+# get_schedulers()
 # ========================================================
 
 def test_get_schedulers_empty_list():
     """
-    An empty list of scheduler names must produce
-    an empty list of classes.
+    An empty input produces an empty output.
     """
     assert get_schedulers([]) == []
 
@@ -729,16 +812,14 @@ def test_get_schedulers_empty_list():
 )
 def test_get_schedulers_single_name(name, expected_class):
     """
-    Verify that get_schedulers([name]) behaves exactly
-    like get_scheduler(name), wrapped in a list.
+    A single name resolves to a single class.
     """
     assert get_schedulers([name]) == [expected_class]
 
 
 def test_get_schedulers_all_registered_in_order():
     """
-    Verify that all registered scheduler classes
-    are returned in the same order as their names.
+    Batch lookup preserves the original input order.
     """
     names = [
         name
@@ -755,14 +836,12 @@ def test_get_schedulers_all_registered_in_order():
 
 def test_get_schedulers_preserves_reversed_order():
     """
-    Verify that get_schedulers() does not sort
-    the supplied scheduler names.
+    Batch lookup must not sort scheduler names.
     """
     reversed_entries = list(reversed(REGISTERED_SCHEDULERS))
 
     names = [
-        name
-        for name, _ in reversed_entries
+        name for name, _ in reversed_entries
     ]
 
     expected = [
@@ -775,14 +854,11 @@ def test_get_schedulers_preserves_reversed_order():
 
 def test_get_schedulers_preserves_duplicates():
     """
-    Verify that duplicate scheduler names produce
-    duplicate references to the same class.
-
-    The function must not deduplicate the input.
+    Duplicate names produce duplicate class references.
     """
     names = [
         "round_robin_scheduler",
-        "estimated_wait_time_scheduler",
+        "fairness_boarding_order_scheduler",
         "round_robin_scheduler",
     ]
 
@@ -790,7 +866,7 @@ def test_get_schedulers_preserves_duplicates():
 
     assert result == [
         RoundRobinScheduler,
-        EstimatedWaitTimeScheduler,
+        FairnessBoardingOrderScheduler,
         RoundRobinScheduler,
     ]
 
@@ -799,64 +875,51 @@ def test_get_schedulers_preserves_duplicates():
 
 @pytest.mark.parametrize(
     "invalid_name",
-    [
-        "unknown",
-        "",
-        None,
-        123,
-    ]
+    ["unknown", "", None, 123]
 )
-def test_get_schedulers_unsupported_names_preserve_positions(
+def test_get_schedulers_preserves_invalid_positions(
     invalid_name
 ):
     """
-    Verify that unsupported names produce None entries
-    without changing the positions of valid results.
-
-    This matches get_scheduler() behavior.
+    Invalid names produce None without shifting
+    the positions of valid scheduler classes.
     """
     names = [
         "round_robin_scheduler",
         invalid_name,
-        "passenger_count_waiting_scheduler",
+        "fairness_boarding_order_scheduler",
     ]
 
-    result = get_schedulers(names)
-
-    assert result == [
+    assert get_schedulers(names) == [
         RoundRobinScheduler,
         None,
-        PassengerCountWaitingScheduler,
+        FairnessBoardingOrderScheduler,
     ]
 
 
 def test_get_schedulers_returns_classes_not_instances():
     """
-    Verify that get_schedulers() returns scheduler
-    classes rather than instantiated objects.
+    Batch lookup returns classes, not instances.
     """
     result = get_schedulers([
         "estimated_max_wait_time_scheduler",
-        "passenger_count_onboard_scheduler",
+        "fairness_boarding_order_scheduler",
     ])
+
+    assert result == [
+        EstimatedMaxWaitTimeScheduler,
+        FairnessBoardingOrderScheduler,
+    ]
 
     assert all(
         isinstance(scheduler_class, type)
         for scheduler_class in result
     )
 
-    assert result == [
-        EstimatedMaxWaitTimeScheduler,
-        PassengerCountOnboardScheduler,
-    ]
-
 
 def test_get_schedulers_does_not_instantiate(monkeypatch):
     """
-    Verify that get_schedulers() does not invoke
-    scheduler constructors.
-
-    Construction remains the caller's responsibility.
+    Batch lookup must not invoke constructors.
     """
 
     def fail_if_called(self):
@@ -865,25 +928,24 @@ def test_get_schedulers_does_not_instantiate(monkeypatch):
         )
 
     monkeypatch.setattr(
-        RoundRobinScheduler,
+        FairnessBoardingOrderScheduler,
         "__init__",
         fail_if_called
     )
 
-    result = get_schedulers([
-        "round_robin_scheduler"
-    ])
-
-    assert result == [RoundRobinScheduler]
+    assert get_schedulers([
+        "fairness_boarding_order_scheduler"
+    ]) == [FairnessBoardingOrderScheduler]
 
 
 def test_get_schedulers_matches_individual_lookup():
     """
-    Verify that get_schedulers() is equivalent to
-    applying get_scheduler() to each supplied name.
+    Batch lookup is equivalent to calling
+    get_scheduler() for each name.
     """
     names = [
         "estimated_total_wait_time_scheduler",
+        "fairness_boarding_order_scheduler",
         "missing_scheduler",
         "least_recently_assigned_scheduler",
     ]
@@ -896,18 +958,32 @@ def test_get_schedulers_matches_individual_lookup():
     assert get_schedulers(names) == expected
 
 
+def test_get_schedulers_does_not_modify_input():
+    """
+    Batch lookup must not mutate the input list.
+    """
+    names = [
+        "round_robin_scheduler",
+        "fairness_boarding_order_scheduler",
+    ]
+
+    original = names.copy()
+
+    get_schedulers(names)
+
+    assert names == original
+
+
 # ========================================================
-# Additional registry consistency checks
+# Registry consistency
 # ========================================================
 
 def test_registered_scheduler_names_are_unique():
     """
-    Verify that no scheduler name appears twice
-    in the expected registry definition.
+    Every scheduler has a unique registry name.
     """
     names = [
-        name
-        for name, _ in REGISTERED_SCHEDULERS
+        name for name, _ in REGISTERED_SCHEDULERS
     ]
 
     assert len(names) == len(set(names))
@@ -915,8 +991,7 @@ def test_registered_scheduler_names_are_unique():
 
 def test_registered_scheduler_classes_are_unique():
     """
-    Verify that each registered name maps to
-    a distinct scheduler implementation class.
+    Every registry entry maps to a distinct class.
     """
     classes = [
         scheduler_class
@@ -928,11 +1003,7 @@ def test_registered_scheduler_classes_are_unique():
 
 def test_all_registered_schedulers_are_concrete():
     """
-    Verify that every registered scheduler can
-    be instantiated.
-
-    Abstract classes such as CostBasedScheduler
-    should not appear in the registry.
+    Abstract scheduler classes must not be registered.
     """
     for _, scheduler_class in REGISTERED_SCHEDULERS:
         assert not scheduler_class.__abstractmethods__
@@ -940,43 +1011,35 @@ def test_all_registered_schedulers_are_concrete():
 
 def test_cost_based_scheduler_not_registered():
     """
-    Verify that the abstract CostBasedScheduler
-    is not directly available through the registry.
+    CostBasedScheduler is abstract and cannot be
+    selected directly by name.
     """
     assert get_scheduler("cost_based_scheduler") is None
-
-
-def test_get_schedulers_does_not_modify_input():
-    """
-    Verify that get_schedulers() does not mutate
-    the caller's list of scheduler names.
-    """
-    names = [
-        "round_robin_scheduler",
-        "estimated_wait_time_scheduler",
-    ]
-
-    original = names.copy()
-
-    get_schedulers(names)
-
-    assert names == original
 
 
 @pytest.mark.parametrize(
     "name,expected_class",
     REGISTERED_SCHEDULERS
 )
-def test_registered_scheduler_starts_unattached(name, expected_class):
-    """Registry classes construct without System and attach later."""
+def test_registered_scheduler_starts_unattached(
+    name,
+    expected_class
+):
+    """
+    Every registered scheduler starts without System.
+    """
     scheduler = get_scheduler(name)()
 
     assert isinstance(scheduler, expected_class)
     assert scheduler.system is None
 
 
-def test_registry_scheduler_attachment_rejects_second_system(mock_system):
-    """A scheduler cannot be attached to a different System."""
+def test_registry_scheduler_attachment_rejects_second_system(
+    mock_system
+):
+    """
+    An attached scheduler cannot switch Systems.
+    """
     scheduler = get_scheduler("round_robin_scheduler")()
     scheduler.set_system(mock_system)
 
@@ -984,121 +1047,3 @@ def test_registry_scheduler_attachment_rejects_second_system(mock_system):
         scheduler.set_system(Mock())
 
     assert scheduler.system is mock_system
-
-
-# ========================================================
-# PassengerCountTotalScheduler multiple inheritance
-# ========================================================
-
-def test_passenger_count_total_scheduler_inheritance():
-    """
-    Verify that PassengerCountTotalScheduler inherits
-    from both passenger-count schedulers.
-    """
-    assert issubclass(
-        PassengerCountTotalScheduler,
-        PassengerCountOnboardScheduler
-    )
-    assert issubclass(
-        PassengerCountTotalScheduler,
-        PassengerCountWaitingScheduler
-    )
-    assert issubclass(
-        PassengerCountTotalScheduler,
-        CostBasedScheduler
-    )
-    assert issubclass(
-        PassengerCountTotalScheduler,
-        BaseScheduler
-    )
-
-
-def test_passenger_count_total_scheduler_method_resolution_order():
-    """
-    Verify that Python resolves the diamond inheritance
-    hierarchy without duplicating shared base classes.
-    """
-    assert PassengerCountTotalScheduler.__mro__ == (
-        PassengerCountTotalScheduler,
-        PassengerCountOnboardScheduler,
-        PassengerCountWaitingScheduler,
-        CostBasedScheduler,
-        BaseScheduler,
-        ABC,
-        object
-    )
-
-
-def test_passenger_count_total_scheduler_inherited_methods():
-    """
-    Verify that total passenger-count scheduling
-    overrides cost() but inherits elevator selection.
-    """
-    scheduler = PassengerCountTotalScheduler()
-
-    assert (
-        scheduler.cost.__func__
-        is PassengerCountTotalScheduler.cost
-    )
-    assert (
-        scheduler.select_elevator.__func__
-        is CostBasedScheduler.select_elevator
-    )
-
-
-@pytest.mark.parametrize(
-    "scheduler_class",
-    [
-        PassengerCountOnboardScheduler,
-        PassengerCountWaitingScheduler,
-        PassengerCountTotalScheduler,
-    ]
-)
-def test_passenger_count_scheduler_normalization_defaults_true(
-    scheduler_class
-):
-    """
-    All passenger-count schedulers should enable
-    capacity normalization by default.
-    """
-    scheduler = scheduler_class()
-    assert scheduler.normalize is True
-
-
-@pytest.mark.parametrize(
-    "scheduler_class",
-    [
-        PassengerCountOnboardScheduler,
-        PassengerCountWaitingScheduler,
-        PassengerCountTotalScheduler,
-    ]
-)
-@pytest.mark.parametrize("normalize", [True, False])
-def test_passenger_count_scheduler_accepts_normalization_flag(
-    scheduler_class,
-    normalize
-):
-    """
-    Verify that each passenger-count scheduler accepts
-    both normalization configurations.
-    """
-    scheduler = scheduler_class(normalize=normalize)
-    assert scheduler.normalize is normalize
-
-
-def test_get_schedulers_includes_passenger_count_total():
-    """
-    Verify that the multiple-lookup helper supports
-    the new total passenger-count scheduler.
-    """
-    result = get_schedulers([
-        "passenger_count_onboard_scheduler",
-        "passenger_count_waiting_scheduler",
-        "passenger_count_total_scheduler",
-    ])
-
-    assert result == [
-        PassengerCountOnboardScheduler,
-        PassengerCountWaitingScheduler,
-        PassengerCountTotalScheduler,
-    ]

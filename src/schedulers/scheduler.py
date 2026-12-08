@@ -26,6 +26,9 @@ from .passenger_count_waiting_scheduler import (
 from .passenger_count_total_scheduler import (
     PassengerCountTotalScheduler
 )
+from .fairness_boarding_order_scheduler import (
+    FairnessBoardingOrderScheduler
+)
 
 
 # ========================================================
@@ -119,6 +122,31 @@ def get_scheduler(scheduler):
 
             Normalization is enabled by default.
 
+        fairness_boarding_order_scheduler:
+            Encourages boarding-order fairness by
+            favoring elevators where fewer existing
+            waiting passengers would board after
+            the incoming passenger.
+
+            Cost:
+                passengers_after / (waiting_count + 1)
+
+            The scheduler considers:
+              - Current elevator floor.
+              - Current elevator direction.
+              - Incoming passenger pickup floor.
+              - Incoming passenger requested direction.
+              - Existing upward waiting passengers.
+              - Existing downward waiting passengers.
+
+            Boarding order is approximated using
+            directional sweeps.
+
+            A lower cost is preferred.
+
+            The scheduler does not enforce strict
+            first-come, first-served scheduling.
+
     All schedulers inherit from BaseScheduler.
 
     Cost-based schedulers inherit their shared
@@ -208,6 +236,13 @@ def get_scheduler(scheduler):
         return PassengerCountTotalScheduler
 
     # ----------------------------------------------------
+    # Boarding-order fairness scheduling
+    # ----------------------------------------------------
+
+    if scheduler == "fairness_boarding_order_scheduler":
+        return FairnessBoardingOrderScheduler
+
+    # ----------------------------------------------------
     # Unsupported scheduler
     # ----------------------------------------------------
 
@@ -244,7 +279,8 @@ def get_schedulers(schedulers):
             "round_robin_scheduler",
             "passenger_count_onboard_scheduler",
             "passenger_count_waiting_scheduler",
-            "passenger_count_total_scheduler"
+            "passenger_count_total_scheduler",
+            "fairness_boarding_order_scheduler"
         ])
 
     Returns:
@@ -253,7 +289,8 @@ def get_schedulers(schedulers):
             RoundRobinScheduler,
             PassengerCountOnboardScheduler,
             PassengerCountWaitingScheduler,
-            PassengerCountTotalScheduler
+            PassengerCountTotalScheduler,
+            FairnessBoardingOrderScheduler
         ]
 
     Notes:
