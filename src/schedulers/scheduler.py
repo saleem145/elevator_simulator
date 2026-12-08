@@ -29,6 +29,9 @@ from .passenger_count_total_scheduler import (
 from .fairness_boarding_order_scheduler import (
     FairnessBoardingOrderScheduler
 )
+from .random_scheduler import (
+    RandomScheduler
+)
 
 
 # ========================================================
@@ -147,6 +150,35 @@ def get_scheduler(scheduler):
             The scheduler does not enforce strict
             first-come, first-served scheduling.
 
+        random_scheduler:
+            Assigns passengers randomly among
+            eligible elevators.
+
+            Each eligible elevator receives an
+            independently generated random cost.
+
+            Cost:
+                random.uniform(0, 1)
+
+            The elevator with the lowest random
+            cost is selected.
+
+            Each eligible elevator has an equal
+            probability of selection.
+
+            An optional seed allows reproducible
+            random sequences.
+
+            The scheduler maintains its own random
+            number generator rather than using
+            Python's global random state.
+
+            Reset restores the random sequence
+            when a fixed seed is provided.
+
+            This scheduler is useful as a baseline
+            for comparing other scheduling algorithms.
+
     All schedulers inherit from BaseScheduler.
 
     Cost-based schedulers inherit their shared
@@ -243,6 +275,13 @@ def get_scheduler(scheduler):
         return FairnessBoardingOrderScheduler
 
     # ----------------------------------------------------
+    # Random scheduling
+    # ----------------------------------------------------
+
+    if scheduler == "random_scheduler":
+        return RandomScheduler
+
+    # ----------------------------------------------------
     # Unsupported scheduler
     # ----------------------------------------------------
 
@@ -280,7 +319,8 @@ def get_schedulers(schedulers):
             "passenger_count_onboard_scheduler",
             "passenger_count_waiting_scheduler",
             "passenger_count_total_scheduler",
-            "fairness_boarding_order_scheduler"
+            "fairness_boarding_order_scheduler",
+            "random_scheduler"
         ])
 
     Returns:
@@ -290,7 +330,8 @@ def get_schedulers(schedulers):
             PassengerCountOnboardScheduler,
             PassengerCountWaitingScheduler,
             PassengerCountTotalScheduler,
-            FairnessBoardingOrderScheduler
+            FairnessBoardingOrderScheduler,
+            RandomScheduler
         ]
 
     Notes:

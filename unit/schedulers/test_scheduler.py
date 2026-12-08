@@ -1,4 +1,5 @@
 from abc import ABC
+import random
 from unittest.mock import Mock
 
 import pytest
@@ -37,6 +38,7 @@ from src.schedulers.passenger_count_total_scheduler import (
 from src.schedulers.fairness_boarding_order_scheduler import (
     FairnessBoardingOrderScheduler
 )
+from src.schedulers.random_scheduler import RandomScheduler
 
 
 # ========================================================
@@ -85,6 +87,7 @@ REGISTERED_SCHEDULERS = [
         "fairness_boarding_order_scheduler",
         FairnessBoardingOrderScheduler
     ),
+    ("random_scheduler", RandomScheduler),
 ]
 
 
@@ -98,6 +101,13 @@ COST_BASED_SCHEDULERS = [
     PassengerCountWaitingScheduler,
     PassengerCountTotalScheduler,
     FairnessBoardingOrderScheduler,
+    RandomScheduler,
+]
+
+
+STATELESS_COST_BASED_SCHEDULERS = [
+    cls for cls in COST_BASED_SCHEDULERS
+    if cls is not RandomScheduler
 ]
 
 
@@ -201,6 +211,8 @@ def test_repeated_scheduler_lookup(name, expected_class):
         "passenger_count_waiting",
         "passenger_count_total",
         "fairness_boarding_order",
+        "random",
+        "RandomScheduler",
         "cost_based_scheduler",
         "CostBasedScheduler",
         "RoundRobinScheduler",
@@ -261,6 +273,11 @@ def test_get_invalid_scheduler(name):
         "fairness_boarding_order_scheduler ",
         " fairness_boarding_order_scheduler",
         "fairness-boarding-order-scheduler",
+        "RANDOM_SCHEDULER",
+        "Random_Scheduler",
+        "random_scheduler ",
+        " random_scheduler",
+        "random-scheduler",
     ]
 )
 def test_scheduler_name_is_exact(name):
@@ -761,7 +778,7 @@ def test_scheduler_reset_preserves_system(
 
 @pytest.mark.parametrize(
     "scheduler_class",
-    COST_BASED_SCHEDULERS
+    STATELESS_COST_BASED_SCHEDULERS
 )
 def test_stateless_scheduler_reset_is_noop(
     mock_system,
@@ -1046,4 +1063,108 @@ def test_registry_scheduler_attachment_rejects_second_system(
     with pytest.raises(ValueError, match="already attached"):
         scheduler.set_system(Mock())
 
+    assert scheduler.system is mock_system
+
+
+# ========================================================
+# RandomScheduler integration and reproducibility
+# ========================================================
+
+def test_random_scheduler_registry_lookup():
+    assert get_scheduler("random_scheduler") is RandomScheduler
+
+
+def test_random_scheduler_is_cost_based():
+    assert issubclass(RandomScheduler, CostBasedScheduler)
+    assert issubclass(RandomScheduler, BaseScheduler)
+    assert RandomScheduler.cost is not CostBasedScheduler.cost
+    assert (
+        RandomScheduler.select_elevator
+        is CostBasedScheduler.select_elevator
+    )
+
+
+def test_random_scheduler_starts_unattached():
+    scheduler = RandomScheduler(seed=42)
+    assert scheduler.system is None
+    assert scheduler.seed == 42
+
+
+def test_random_scheduler_cost_in_range():
+    scheduler = RandomScheduler(seed=42)
+    elevator = Mock()
+    passenger = Mock()
+    costs = [scheduler.cost(elevator, passenger) for _ in range(100)]
+    assert all(isinstance(value, float) for value in costs)
+    assert all(0.0 <= value < 1.0 for value in costs)
+    assert len(set(costs)) > 1
+
+
+def test_random_scheduler_seeded_sequence_matches_python_rng():
+    scheduler = RandomScheduler(seed=42)
+    expected_rng = random.Random(42)
+    actual = [scheduler.cost(Mock(), Mock()) for _ in range(10)]
+    expected = [expected_rng.random() for _ in range(10)]
+    assert actual == expected
+
+
+def test_random_scheduler_same_seed_reproducible():
+    first = RandomScheduler(seed=123)
+    second = RandomScheduler(seed=123)
+    assert [first.cost(None, None) for _ in range(10)] == [
+        second.cost(None, None) for _ in range(10)
+    ]
+
+
+def test_random_scheduler_reset_replays_seeded_sequence(mock_system):
+    scheduler = RandomScheduler(seed=42)
+    scheduler.set_system(mock_system)
+    before = [scheduler.cost(None, None) for _ in range(10)]
+    scheduler.reset()
+    after = [scheduler.cost(None, None) for _ in range(10)]
+    assert before == after
+    assert scheduler.system is mock_system
+    assert scheduler.seed == 42
+
+
+def test_random_scheduler_reset_reinitializes_rng(mock_system):
+    scheduler = RandomScheduler(seed=42)
+    scheduler.set_system(mock_system)
+    old_rng = scheduler.rng
+    scheduler.reset()
+    assert scheduler.rng is not old_rng
+    assert scheduler.system is mock_system
+
+
+def test_random_scheduler_does_not_change_global_rng():
+    random.seed(1234)
+    expected = random.Random(1234).random()
+    scheduler = RandomScheduler(seed=42)
+    scheduler.cost(None, None)
+    scheduler.reset()
+    assert random.random() == expected
+
+
+def test_random_scheduler_selection_uses_lowest_draw(mock_system):
+    scheduler = RandomScheduler(seed=42)
+    scheduler.set_system(mock_system)
+    expected_rng = random.Random(42)
+    draws = [expected_rng.random() for _ in mock_system.elevators]
+    selected = scheduler.select_elevator(Mock())
+    assert selected is mock_system.elevators[draws.index(min(draws))]
+
+
+def test_random_scheduler_batch_lookup():
+    assert get_schedulers([
+        "random_scheduler",
+        "round_robin_scheduler",
+        "random_scheduler",
+    ]) == [RandomScheduler, RoundRobinScheduler, RandomScheduler]
+
+
+def test_random_scheduler_rejects_second_system(mock_system):
+    scheduler = RandomScheduler(seed=42)
+    scheduler.set_system(mock_system)
+    with pytest.raises(ValueError, match="already attached"):
+        scheduler.set_system(Mock())
     assert scheduler.system is mock_system

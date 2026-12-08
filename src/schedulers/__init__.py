@@ -1,5 +1,6 @@
 from .scheduler import get_scheduler, get_schedulers
 from .round_robin_scheduler import RoundRobinScheduler
+from .random_scheduler import RandomScheduler
 from .least_recently_assigned_scheduler import LeastRecentlyAssignedScheduler
 from .passenger_count_onboard_scheduler import PassengerCountOnboardScheduler
 from .passenger_count_waiting_scheduler import PassengerCountWaitingScheduler
