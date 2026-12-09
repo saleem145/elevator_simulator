@@ -4,6 +4,10 @@ A discrete-time, destination-dispatch elevator simulator in Python. It supports 
 
 The implementation is designed for the [Elevator System Simulation take-home project](#assignment-alignment), with additional scheduling and experimentation features.
 
+A detailed presentation on this project can be viewed here.
+
+https://docs.google.com/presentation/d/1gsiHnB1IDoBdOdvWYk_-ItBmmpa3s15Tv2Ny9w8UiUY/edit?usp=sharing
+
 ## Quick start
 
 Run these commands from the repository root. Python 3 and `pandas` are required; install `matplotlib`, `pytest`, and `pytest-cov` for plotting and testing.
